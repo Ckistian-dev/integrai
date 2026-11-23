@@ -571,6 +571,7 @@ const GenericList = () => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [addColumnSearch, setAddColumnSearch] = useState("");
   const [userPreferences, setUserPreferences] = useState({ visibleColumns: null, columnWidths: {}, filters: [], sort: [{ field: 'id', direction: 'desc' }] });
+  const lastSavedQuickFilterFieldsRef = useRef(JSON.stringify([]));
   const [draggedColName, setDraggedColName] = useState(null);
   const [dragTargetColName, setDragTargetColName] = useState(null);
 
@@ -727,8 +728,12 @@ const GenericList = () => {
       columnWidths: {},
       isExplicitlyCleared: true
     };
+    if (modelName === 'pedidos') {
+      delete resetConfig.quickFilterValues;
+    }
     setUserPreferences(resetConfig);
     setQuickFilterValues(resetConfig.quickFilterValues || {});
+    lastSavedQuickFilterFieldsRef.current = JSON.stringify(resetConfig.quickFilterFields || []);
     try {
       await api.post(`/preferences/${modelName}`, resetConfig);
       toast.success("Todos os campos da tabela foram excluídos!");
@@ -783,14 +788,28 @@ const GenericList = () => {
           if (hasSeq && config.sort) {
             config.sort = getSortArray(config.sort, true);
           }
-          setUserPreferences(config);
-          if (config.quickFilterValues) {
-            setQuickFilterValues(config.quickFilterValues);
+          if (modelName === 'pedidos') {
+            delete config.quickFilterValues;
+            setUserPreferences(config);
+            setQuickFilterValues({});
+          } else {
+            setUserPreferences(config);
+            if (config.quickFilterValues) {
+              setQuickFilterValues(config.quickFilterValues);
+            }
           }
+          lastSavedQuickFilterFieldsRef.current = JSON.stringify(config.quickFilterFields || []);
         } else {
           const defaultConfig = getDefaultPreferences(metaData);
-          setUserPreferences(defaultConfig);
-          setQuickFilterValues(defaultConfig.quickFilterValues || {});
+          if (modelName === 'pedidos') {
+            delete defaultConfig.quickFilterValues;
+            setUserPreferences(defaultConfig);
+            setQuickFilterValues({});
+          } else {
+            setUserPreferences(defaultConfig);
+            setQuickFilterValues(defaultConfig.quickFilterValues || {});
+          }
+          lastSavedQuickFilterFieldsRef.current = JSON.stringify(defaultConfig.quickFilterFields || []);
         }
       } catch (err) {
         if (!isMounted) return;
@@ -808,20 +827,38 @@ const GenericList = () => {
 
     return () => {
       isMounted = false;
+      if (modelName === 'pedidos') {
+        setQuickFilterValues({});
+      }
     };
   }, [modelName]); // Depende apenas da existência do metadata para evitar re-execuções desnecessárias
 
   // --- SALVAMENTO AUTOMÁTICO DE FILTROS RÁPIDOS ---
   useEffect(() => {
-    if (!metadata || loadingMetadata) return;
+    if (!metadata || loadingMetadata || loadingPreferences) return;
 
     const timeoutId = setTimeout(async () => {
-      const currentValues = userPreferences.quickFilterValues || {};
       const currentFields = userPreferences.quickFilterFields || [];
+      const currentFieldsJson = JSON.stringify(currentFields);
 
+      if (modelName === 'pedidos') {
+        const hasFieldsChanged = currentFieldsJson !== lastSavedQuickFilterFieldsRef.current;
+        if (hasFieldsChanged) {
+          const { quickFilterValues: _omitted, ...configToSave } = userPreferences;
+          try {
+            await api.post(`/preferences/${modelName}`, configToSave);
+            lastSavedQuickFilterFieldsRef.current = currentFieldsJson;
+          } catch (err) {
+            console.error("Erro ao salvar filtros rápidos:", err);
+          }
+        }
+        return;
+      }
+
+      const currentValues = userPreferences.quickFilterValues || {};
       const hasChanged =
         JSON.stringify(currentValues) !== JSON.stringify(quickFilterValues) ||
-        JSON.stringify(currentFields) !== JSON.stringify(userPreferences.quickFilterFields);
+        currentFieldsJson !== lastSavedQuickFilterFieldsRef.current;
 
       if (hasChanged) {
         const configToSave = {
@@ -831,6 +868,7 @@ const GenericList = () => {
 
         try {
           await api.post(`/preferences/${modelName}`, configToSave);
+          lastSavedQuickFilterFieldsRef.current = currentFieldsJson;
         } catch (err) {
           console.error("Erro ao salvar filtros rápidos:", err);
         }
@@ -838,7 +876,7 @@ const GenericList = () => {
     }, 1000); // Debounce de 1 segundo
 
     return () => clearTimeout(timeoutId);
-  }, [userPreferences, modelName, metadata, loadingMetadata, quickFilterValues]);
+  }, [userPreferences, modelName, metadata, loadingMetadata, loadingPreferences, quickFilterValues]);
 
   // --- RESET DA PAGINAÇÃO EM ATUALIZAÇÕES ---
   // Garante que a página volte para 1 sempre que filtros, status, ordenação ou dados forem atualizados
@@ -2701,9 +2739,15 @@ const GenericList = () => {
   };
 
   const handleSavePreferences = async (newConfig) => {
-    setUserPreferences(newConfig);
+    let configToStore = newConfig;
+    if (modelName === 'pedidos' && newConfig && 'quickFilterValues' in newConfig) {
+      const { quickFilterValues: _omitted, ...rest } = newConfig;
+      configToStore = rest;
+    }
+    setUserPreferences(configToStore);
+    lastSavedQuickFilterFieldsRef.current = JSON.stringify(configToStore?.quickFilterFields || []);
     try {
-      await api.post(`/preferences/${modelName}`, newConfig);
+      await api.post(`/preferences/${modelName}`, configToStore);
     } catch (err) {
       toast.error("Erro ao salvar configurações.");
     }

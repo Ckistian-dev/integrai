@@ -1,2 +1,20 @@
 [INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2890150176208'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
 [INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2890150176208'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 903377162
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 940907630
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"

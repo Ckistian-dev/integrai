@@ -2848,6 +2848,29 @@ def resolve_related_ids(db: Session, model: Any, item_data: Dict[str, Any], id_e
 
     return item_data
 
+
+def _validate_pedido_required_fields(item_data: Dict[str, Any], db_obj: Any = None) -> None:
+    """Valida campos obrigatórios de negócio para Pedidos (Vendedor e Canal de Venda)."""
+    id_vendedor = item_data["id_vendedor"] if "id_vendedor" in item_data else getattr(db_obj, "id_vendedor", None)
+    if (
+        id_vendedor is None
+        or isinstance(id_vendedor, bool)
+        or (isinstance(id_vendedor, int) and id_vendedor <= 0)
+        or (isinstance(id_vendedor, str) and not id_vendedor.strip())
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O campo Vendedor é obrigatório.",
+        )
+
+    origem_venda = item_data["origem_venda"] if "origem_venda" in item_data else getattr(db_obj, "origem_venda", None)
+    if not isinstance(origem_venda, str) or not origem_venda.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O campo Canal de Venda é obrigatório.",
+        )
+
+
 # --- Endpoint de Criação (POST) ---
 @router.post("/generic/{model_name}", response_model=Any)
 def create_item(
@@ -2913,10 +2936,12 @@ def create_item(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Já existe um cadastro com o CPF/CNPJ {cpf_cnpj}.")
 
     # 🎯 LÓGICA ESPECÍFICA: Preencher data_validade padrão para Pedidos
-    if model_name == "pedidos" and (not item_data.get("data_validade")):
-        empresa = db.query(models.Empresa).filter(models.Empresa.id == current_user.id_empresa).first()
-        validade_dias = empresa.validade_orcamento if (empresa and empresa.validade_orcamento) else 7
-        item_data["data_validade"] = (datetime.now(TZ_BR) + timedelta(days=validade_dias)).date()
+    if model_name == "pedidos":
+        _validate_pedido_required_fields(item_data)
+        if not item_data.get("data_validade"):
+            empresa = db.query(models.Empresa).filter(models.Empresa.id == current_user.id_empresa).first()
+            validade_dias = empresa.validade_orcamento if (empresa and empresa.validade_orcamento) else 7
+            item_data["data_validade"] = (datetime.now(TZ_BR) + timedelta(days=validade_dias)).date()
 
     # 🎯 LÓGICA ESPECÍFICA: Validação de Plano de Contas vs Tipo de Conta
     if model_name == "contas":
@@ -3362,6 +3387,9 @@ def update_item(
             ).first()
             if existing:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Já existe outro cadastro com o CPF/CNPJ {cpf_cnpj}.")
+
+    if model_name == "pedidos":
+        _validate_pedido_required_fields(item_data, db_obj=db_obj)
 
     # --- CAPTURA ESTADO ANTERIOR (Para Pedidos) ---
     old_situacao = None
