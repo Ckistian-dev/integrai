@@ -180,7 +180,29 @@ class RegraTipoOperacaoEnum(str, enum.Enum):
     transferencia = "Transferência"
     bonificacao = "Bonificação"
     complemento = "Complementar"
+    importacao = "Importação"
     outras = "Outras"
+
+
+class ModalidadeImportacaoEnum(str, enum.Enum):
+    DI = "DI"
+    DUIMP = "DUIMP"
+    SIMPLIFICADA_COURIER = "SIMPLIFICADA_COURIER"
+    CONTA_ORDEM_ENCOMENDA = "CONTA_ORDEM_ENCOMENDA"
+
+
+class StatusProcessoImportacaoEnum(str, enum.Enum):
+    rascunho = "rascunho"
+    conferencia = "conferencia"
+    pronto_emissao = "pronto_emissao"
+    nfe_emitida = "nfe_emitida"
+    cancelado = "cancelado"
+
+
+class CriterioRateioImportacaoEnum(str, enum.Enum):
+    valor = "valor"
+    peso = "peso"
+    quantidade = "quantidade"
 
 class RegraTipoClienteEnum(str, enum.Enum):
     pf = "PF"
@@ -647,8 +669,10 @@ class Cadastro(Base):
                                  {'label': 'Pessoa Jurídica', 'value': 'juridica'}
                              ]
                          })
-    cpf_cnpj = Column(String(18), nullable=False, index=True, 
+    cpf_cnpj = Column(String(18), nullable=True, index=True, 
                       info={'format_mask': 'cnpj_cpf', 'tab': 'Dados Gerais', 'label': 'CPF/CNPJ', 'placeholder': 'Digite CPF ou CNPJ'})
+    id_estrangeiro = Column(String(20), nullable=True, index=True,
+                            info={'tab': 'Dados Gerais', 'label': 'ID Estrangeiro', 'placeholder': 'Passaporte / Tax ID (Exterior)'})
 
     @validates('cpf_cnpj')
     def validate_cpf_cnpj(self, key, value):
@@ -700,7 +724,7 @@ class Cadastro(Base):
                      info={'format_mask': 'phone', 'tab': 'Contato', 'label': 'Celular / WhatsApp', 'placeholder': '(00) 90000-0000'})
     
     # --- Aba: Endereço ---
-    cep = Column(String(9), nullable=False, 
+    cep = Column(String(9), nullable=True, 
                  info={'format_mask': 'cep', 'tab': 'Endereço', 'label': 'CEP', 'placeholder': '00000-000'})
     estado = Column(SafeStrEnum(EstadoEnum), 
                     info={'tab': 'Endereço', 'label': 'Estado (UF)', 'placeholder': 'Selecione...'})
@@ -708,6 +732,10 @@ class Cadastro(Base):
                     info={'tab': 'Endereço', 'label': 'Cidade', 'placeholder': 'Nome da cidade'})
     cidade_ibge = Column(String(7), 
                     info={'tab': 'Endereço', 'label': 'Código IBGE', 'placeholder': 'Ex: 3550308'})
+    codigo_pais = Column(String(4), nullable=True,
+                         info={'tab': 'Endereço', 'label': 'Código do País (BACEN)', 'placeholder': 'Ex: 2496'})
+    nome_pais = Column(String, nullable=True,
+                       info={'tab': 'Endereço', 'label': 'País', 'placeholder': 'Ex: ESTADOS UNIDOS'})
     bairro = Column(String, 
                     info={'tab': 'Endereço', 'label': 'Bairro', 'placeholder': 'Nome do bairro'})
     logradouro = Column(String, 
@@ -971,7 +999,7 @@ class Estoque(Base):
                         info={'tab': 'Principal', 'label': 'Produto', 'placeholder': 'Selecione...', 'foreign_key_model': 'produtos', 'foreign_key_label_field': 'descricao'})
     lote = Column(String, 
                   info={'tab': 'Principal', 'label': 'Lote / Série', 'placeholder': ''})
-    quantidade = Column(Integer, nullable=False, 
+    quantidade = Column(Numeric(15, 4), nullable=False, 
                         info={'tab': 'Principal', 'label': 'Quantidade', 'placeholder': '0'})
     situacao = Column(String, nullable=False, default="Entrada", 
                       info={
@@ -1040,9 +1068,9 @@ class Pedido(Base):
     id_cliente = Column(Integer, nullable=True, 
                         info={'tab': 'Principal', 'label': 'Cliente', 'placeholder': 'Busque o cliente...'}) # Ref. Cadastro (tipo_cadastro=cliente)
     id_vendedor = Column(Integer, nullable=True, 
-                         info={'tab': 'Principal', 'label': 'Vendedor', 'placeholder': 'Busque o vendedor...'}) # Ref. Cadastro (tipo_cadastro=vendedor)
-    origem_venda = Column(String, 
-                          info={'tab': 'Principal', 'component': 'creatable_select', 'label': 'Canal de Venda', 'placeholder': 'Ex: Site, Balcão'})
+                         info={'tab': 'Principal', 'label': 'Vendedor', 'placeholder': 'Busque o vendedor...', 'required': True}) # Ref. Cadastro (tipo_cadastro=vendedor)
+    origem_venda = Column(String, nullable=True,
+                          info={'tab': 'Principal', 'component': 'creatable_select', 'label': 'Canal de Venda', 'placeholder': 'Ex: Site, Balcão', 'required': True})
     situacao = Column(SQLAlchemyEnum(PedidoSituacaoEnum, native_enum=True), nullable=False, default=PedidoSituacaoEnum.orcamento, 
                       info={'tab': 'Principal', 'label': 'Situação do Pedido', 'placeholder': 'Selecione...'})
     
@@ -1930,3 +1958,217 @@ class NfeInutilizacao(Base):
 # Aliases para o dispatcher
 Nfe_inutilizacao = NfeInutilizacao
 Nfe_inutilizacoes = NfeInutilizacao
+
+
+class ProcessoImportacao(Base):
+    """
+    Capa do Processo de Importação (DI, DUIMP, Simplificada/Courier, Conta e Ordem/Encomenda).
+    """
+    __tablename__ = "processos_importacao"
+    __label__ = "Processo de Importação"
+    __label_plural__ = "Processos de Importação"
+    __table_args__ = (
+        UniqueConstraint("id_empresa", "id_sequencial", name="uq_processos_importacao_empresa_sequencial"),
+        Index("idx_processos_importacao_empresa_status", "id_empresa", "status"),
+        Index("idx_processos_importacao_empresa_di", "id_empresa", "numero_di"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    id_empresa = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    id_sequencial = Column(Integer, nullable=True, index=True, info={'label': 'Código', 'read_only': True})
+
+    numero_processo = Column(String(50), nullable=False, index=True)
+    modalidade = Column(
+        SQLAlchemyEnum(ModalidadeImportacaoEnum, native_enum=False),
+        nullable=False,
+        default=ModalidadeImportacaoEnum.DI,
+    )
+    status = Column(
+        SQLAlchemyEnum(StatusProcessoImportacaoEnum, native_enum=False),
+        nullable=False,
+        default=StatusProcessoImportacaoEnum.rascunho,
+    )
+
+    # Participantes (referenciam cadastros.id_sequencial por empresa)
+    id_fornecedor = Column(Integer, nullable=True)
+    id_despachante = Column(Integer, nullable=True)
+    id_adquirente_encomendante = Column(Integer, nullable=True)
+
+    # Câmbio e rateio
+    moeda = Column(String(3), nullable=False, default="USD")
+    taxa_cambio = Column(Numeric(15, 6), nullable=False, default=1)
+    criterio_rateio = Column(
+        SQLAlchemyEnum(CriterioRateioImportacaoEnum, native_enum=False),
+        nullable=False,
+        default=CriterioRateioImportacaoEnum.valor,
+    )
+
+    # Dados da DI / DUIMP / Desembaraço
+    numero_di = Column(String(50), nullable=True, index=True)
+    data_registro = Column(Date, nullable=True)
+    local_desembaraco = Column(String(120), nullable=True)
+    uf_desembaraco = Column(String(2), nullable=True)
+    data_desembaraco = Column(Date, nullable=True)
+    via_transporte = Column(String(4), nullable=True)
+    valor_afrmm = Column(Numeric(15, 2), nullable=False, default=0)
+    tipo_intermedio = Column(String(2), nullable=True)
+    cnpj_terceiro = Column(String(18), nullable=True)
+    uf_terceiro = Column(String(2), nullable=True)
+    codigo_exportador = Column(String(60), nullable=True)
+
+    # Despesas aduaneiras detalhadas
+    valor_frete_intl = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_seguro_intl = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_siscomex = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_capatazia = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_despachante = Column(Numeric(15, 2), nullable=False, default=0)
+    outras_despesas_aduaneiras = Column(Numeric(15, 2), nullable=False, default=0)
+
+    # Totais calculados
+    total_fob_moeda = Column(Numeric(15, 2), nullable=False, default=0)
+    total_fob_brl = Column(Numeric(15, 2), nullable=False, default=0)
+    total_valor_aduaneiro = Column(Numeric(15, 2), nullable=False, default=0)
+    total_ii = Column(Numeric(15, 2), nullable=False, default=0)
+    total_ipi = Column(Numeric(15, 2), nullable=False, default=0)
+    total_pis = Column(Numeric(15, 2), nullable=False, default=0)
+    total_cofins = Column(Numeric(15, 2), nullable=False, default=0)
+    total_icms = Column(Numeric(15, 2), nullable=False, default=0)
+    total_fcp = Column(Numeric(15, 2), nullable=False, default=0)
+    total_outros_nfe = Column(Numeric(15, 2), nullable=False, default=0)
+    total_nf = Column(Numeric(15, 2), nullable=False, default=0)
+
+    # Vínculo NF-e, origem, snapshot e idempotência
+    id_pedido_nfe = Column(Integer, nullable=True)
+    xml_origem = Column(Text, nullable=True)
+    payload_origem = Column(JSON, nullable=True)
+    custo_anterior_snapshot = Column(JSON, nullable=True)
+    estoque_movimentado = Column(Boolean, nullable=False, default=False)
+    financeiro_gerado = Column(Boolean, nullable=False, default=False)
+    observacoes = Column(Text, nullable=True)
+
+    criado_em = Column(DateTime(timezone=True), server_default=func.now())
+    atualizado_em = Column(DateTime(timezone=True), onupdate=func.now())
+
+    empresa = relationship("Empresa")
+    adicoes = relationship("ProcessoImportacaoAdicao", back_populates="processo", cascade="all, delete-orphan")
+    itens = relationship("ProcessoImportacaoItem", back_populates="processo", cascade="all, delete-orphan")
+
+
+class ProcessoImportacaoAdicao(Base):
+    """
+    Adição da DI/DUIMP com NCM e alíquotas aduaneiras/fiscais.
+    """
+    __tablename__ = "processos_importacao_adicoes"
+    __label__ = "Adição de Importação"
+    __label_plural__ = "Adições de Importação"
+    __table_args__ = (
+        UniqueConstraint("id_empresa", "id_sequencial", name="uq_proc_imp_adicoes_empresa_seq"),
+        Index("idx_proc_imp_adicoes_proc", "id_empresa", "id_processo"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    id_empresa = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    id_sequencial = Column(Integer, nullable=True, index=True)
+    id_processo = Column(Integer, ForeignKey("processos_importacao.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    n_adicao = Column(Integer, nullable=False, default=1)
+    ncm = Column(String(10), nullable=True)
+    aliquota_ii = Column(Numeric(8, 4), nullable=False, default=0)
+    aliquota_ipi = Column(Numeric(8, 4), nullable=False, default=0)
+    aliquota_pis = Column(Numeric(8, 4), nullable=False, default=0)
+    aliquota_cofins = Column(Numeric(8, 4), nullable=False, default=0)
+    aliquota_icms = Column(Numeric(8, 4), nullable=False, default=0)
+    aliquota_fcp = Column(Numeric(8, 4), nullable=False, default=0)
+    reducao_bc_icms = Column(Numeric(8, 4), nullable=False, default=0)
+    beneficio_fiscal = Column(String(100), nullable=True)
+    diferimento = Column(Boolean, nullable=False, default=False)
+
+    criado_em = Column(DateTime(timezone=True), server_default=func.now())
+    atualizado_em = Column(DateTime(timezone=True), onupdate=func.now())
+
+    processo = relationship("ProcessoImportacao", back_populates="adicoes")
+    itens = relationship("ProcessoImportacaoItem", back_populates="adicao")
+
+
+class ProcessoImportacaoItem(Base):
+    """
+    Item do Processo de Importação com rateio aduaneiro, tributos e Landed Cost.
+    """
+    __tablename__ = "processos_importacao_itens"
+    __label__ = "Item de Importação"
+    __label_plural__ = "Itens de Importação"
+    __table_args__ = (
+        UniqueConstraint("id_empresa", "id_sequencial", name="uq_proc_imp_itens_empresa_seq"),
+        Index("idx_proc_imp_itens_proc", "id_empresa", "id_processo"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    id_empresa = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    id_sequencial = Column(Integer, nullable=True, index=True)
+    id_processo = Column(Integer, ForeignKey("processos_importacao.id", ondelete="CASCADE"), nullable=False, index=True)
+    id_adicao = Column(Integer, ForeignKey("processos_importacao_adicoes.id", ondelete="SET NULL"), nullable=True, index=True)
+    id_produto = Column(Integer, nullable=True, index=True)
+
+    n_adicao = Column(Integer, nullable=False, default=1)
+    n_seq_adic = Column(Integer, nullable=False, default=1)
+    codigo_fabricante = Column(String(60), nullable=True)
+    descricao = Column(String(255), nullable=True)
+    ncm = Column(String(10), nullable=True)
+    unidade = Column(String(10), nullable=True)
+
+    quantidade = Column(Numeric(15, 4), nullable=False, default=1)
+    peso_liquido = Column(Numeric(15, 4), nullable=False, default=0)
+    valor_unitario_moeda = Column(Numeric(15, 6), nullable=False, default=0)
+    valor_fob_brl = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_aduaneiro_brl = Column(Numeric(15, 2), nullable=False, default=0)
+
+    # Rateios
+    rateio_frete = Column(Numeric(15, 2), nullable=False, default=0)
+    rateio_seguro = Column(Numeric(15, 2), nullable=False, default=0)
+    rateio_afrmm = Column(Numeric(15, 2), nullable=False, default=0)
+    rateio_siscomex = Column(Numeric(15, 2), nullable=False, default=0)
+    rateio_despesas_aduaneiras = Column(Numeric(15, 2), nullable=False, default=0)
+
+    # Bases e Tributos
+    bc_ii = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_ii = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_iof = Column(Numeric(15, 2), nullable=False, default=0)
+    bc_ipi = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_ipi = Column(Numeric(15, 2), nullable=False, default=0)
+    bc_pis = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_pis = Column(Numeric(15, 2), nullable=False, default=0)
+    bc_cofins = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_cofins = Column(Numeric(15, 2), nullable=False, default=0)
+    bc_icms = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_icms = Column(Numeric(15, 2), nullable=False, default=0)
+    valor_fcp = Column(Numeric(15, 2), nullable=False, default=0)
+
+    # Alíquotas no item (override opcional da adição)
+    aliquota_ii = Column(Numeric(8, 4), nullable=True)
+    aliquota_ipi = Column(Numeric(8, 4), nullable=True)
+    aliquota_pis = Column(Numeric(8, 4), nullable=True)
+    aliquota_cofins = Column(Numeric(8, 4), nullable=True)
+    aliquota_icms = Column(Numeric(8, 4), nullable=True)
+    aliquota_fcp = Column(Numeric(8, 4), nullable=True)
+    reducao_bc_icms = Column(Numeric(8, 4), nullable=True)
+
+    # Landed Cost, Fiscal e Snapshot
+    custo_unitario_landed = Column(Numeric(15, 4), nullable=False, default=0)
+    custo_anterior_snapshot = Column(Numeric(15, 4), nullable=True)
+    cfop = Column(String(4), nullable=True, default="3102")
+    cst_icms = Column(String(4), nullable=True)
+    csosn = Column(String(4), nullable=True)
+    cst_ipi = Column(String(4), nullable=True)
+    cst_pis_cofins = Column(String(4), nullable=True)
+    numero_drawback = Column(String(20), nullable=True)
+
+    criado_em = Column(DateTime(timezone=True), server_default=func.now())
+    atualizado_em = Column(DateTime(timezone=True), onupdate=func.now())
+
+    processo = relationship("ProcessoImportacao", back_populates="itens")
+    adicao = relationship("ProcessoImportacaoAdicao", back_populates="itens")
+
+
+# Aliases para o dispatcher
+Processo_importacao = ProcessoImportacao
+Processos_importacao = ProcessoImportacao

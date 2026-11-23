@@ -18,7 +18,8 @@ from .models import (
     EstoqueSituacaoEnum, PedidoSituacaoEnum, PedidoIndicadorPresencaEnum,
     RegraRegimeEmitenteEnum, RegraTipoOperacaoEnum, RegraTipoClienteEnum,
     RegraLocalizacaoDestinoEnum, CadastroIndicadorIEEnum, PedidoModalidadeFreteEnum, EstadoEnum, 
-    FiscalICMSCSTEnum, FiscalIPICSTEnum, FiscalPISCOFINSCSTEnum, FiscalOrigemEnum, FiscalPagamentoEnum
+    FiscalICMSCSTEnum, FiscalIPICSTEnum, FiscalPISCOFINSCSTEnum, FiscalOrigemEnum, FiscalPagamentoEnum,
+    ModalidadeImportacaoEnum, StatusProcessoImportacaoEnum, CriterioRateioImportacaoEnum
 )
 
 # --- Schemas de Autenticação e Suporte ---
@@ -228,9 +229,32 @@ class Usuario(UsuarioBase):  # RENOMEADO de UsuarioRead para Usuario
 
 # --- 3. Schemas de Cadastro (Cliente, Fornecedor, etc.) ---
 
+def _validate_cpf_cnpj_value(v: str, tipo: Any) -> None:
+    clean = re.sub(r'[^a-zA-Z0-9]', '', str(v))
+    if clean in ("00000000000", "00000000000000"):
+        return
+    tipo_str = (tipo.value if hasattr(tipo, "value") else str(tipo or "").lower()) if tipo is not None else None
+    if tipo_str == "fisica":
+        if len(clean) != 11 or not clean.isdigit() or not validar_cpf(clean):
+            raise ValueError("CPF informado é inválido.")
+    elif tipo_str == "juridica":
+        if len(clean) != 14 or not validar_cnpj(clean):
+            raise ValueError("CNPJ informado é inválido.")
+    else:
+        if len(clean) == 11 and clean.isdigit():
+            if not validar_cpf(clean):
+                raise ValueError("CPF informado é inválido.")
+        elif len(clean) == 14:
+            if not validar_cnpj(clean):
+                raise ValueError("CNPJ informado é inválido.")
+        else:
+            raise ValueError("Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ).")
+
+
 class CadastroBase(BaseModel):
     tipo_pessoa: CadastroTipoPessoaEnum = CadastroTipoPessoaEnum.fisica
-    cpf_cnpj: str = Field(..., max_length=18)
+    cpf_cnpj: Optional[str] = Field(None, max_length=18)
+    id_estrangeiro: Optional[str] = Field(None, max_length=20)
     nome_razao: str
     fantasia: Optional[str] = None
     tipo_cadastro: CadastroTipoCadastroEnum = CadastroTipoCadastroEnum.cliente
@@ -243,6 +267,8 @@ class CadastroBase(BaseModel):
     estado: Optional[EstadoEnum] = None
     cidade: Optional[str] = None
     cidade_ibge: Optional[str] = None
+    codigo_pais: Optional[str] = Field(None, max_length=4)
+    nome_pais: Optional[str] = None
     bairro: Optional[str] = None
     logradouro: Optional[str] = None
     numero: Optional[str] = None
@@ -254,34 +280,28 @@ class CadastroBase(BaseModel):
 class CadastroCreate(CadastroBase):
     @model_validator(mode='after')
     def validate_cpf_cnpj(self):
-        v = self.cpf_cnpj
-        if not v:
+        is_ex = self.estado == EstadoEnum.EX
+        if is_ex:
+            pais = (self.codigo_pais or "").strip()
+            if not pais or pais == "1058":
+                raise ValueError("Para cadastro no exterior (EX), informe um código de país válido diferente de 1058 (Brasil).")
+            if self.cpf_cnpj:
+                _validate_cpf_cnpj_value(self.cpf_cnpj, self.tipo_pessoa)
             return self
-        clean = re.sub(r'[^a-zA-Z0-9]', '', str(v))
-        if clean in ("00000000000", "00000000000000"):
-            return self
-        tipo = getattr(self, "tipo_pessoa", None)
-        tipo_str = tipo.value if hasattr(tipo, "value") else str(tipo or "").lower()
-        if tipo_str == "fisica":
-            if len(clean) != 11 or not clean.isdigit() or not validar_cpf(clean):
-                raise ValueError("CPF informado é inválido.")
-        elif tipo_str == "juridica":
-            if len(clean) != 14 or not validar_cnpj(clean):
-                raise ValueError("CNPJ informado é inválido.")
-        else:
-            if len(clean) == 11 and clean.isdigit():
-                if not validar_cpf(clean):
-                    raise ValueError("CPF informado é inválido.")
-            elif len(clean) == 14:
-                if not validar_cnpj(clean):
-                    raise ValueError("CNPJ informado é inválido.")
-            else:
-                raise ValueError("Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ).")
+
+        if not self.cpf_cnpj or not str(self.cpf_cnpj).strip():
+            raise ValueError("CPF/CNPJ é obrigatório para cadastros nacionais.")
+        _validate_cpf_cnpj_value(self.cpf_cnpj, self.tipo_pessoa)
+
+        cep_digits = re.sub(r'\D', '', str(self.cep or ""))
+        if len(cep_digits) != 8:
+            raise ValueError("CEP deve conter exatamente 8 dígitos para cadastros nacionais.")
         return self
 
 class CadastroUpdate(BaseModel):
     tipo_pessoa: Optional[CadastroTipoPessoaEnum] = None
     cpf_cnpj: Optional[str] = Field(None, max_length=18)
+    id_estrangeiro: Optional[str] = Field(None, max_length=20)
     nome_razao: Optional[str] = None
     fantasia: Optional[str] = None
     tipo_cadastro: Optional[CadastroTipoCadastroEnum] = None
@@ -294,6 +314,8 @@ class CadastroUpdate(BaseModel):
     estado: Optional[EstadoEnum] = None
     cidade: Optional[str] = None
     cidade_ibge: Optional[str] = None
+    codigo_pais: Optional[str] = Field(None, max_length=4)
+    nome_pais: Optional[str] = None
     bairro: Optional[str] = None
     logradouro: Optional[str] = None
     numero: Optional[str] = None
@@ -304,29 +326,16 @@ class CadastroUpdate(BaseModel):
 
     @model_validator(mode='after')
     def validate_cpf_cnpj(self):
-        v = self.cpf_cnpj
-        if not v:
-            return self
-        clean = re.sub(r'[^a-zA-Z0-9]', '', str(v))
-        if clean in ("00000000000", "00000000000000"):
-            return self
-        tipo = getattr(self, "tipo_pessoa", None)
-        tipo_str = (tipo.value if hasattr(tipo, "value") else str(tipo or "").lower()) if tipo is not None else None
-        if tipo_str == "fisica":
-            if len(clean) != 11 or not clean.isdigit() or not validar_cpf(clean):
-                raise ValueError("CPF informado é inválido.")
-        elif tipo_str == "juridica":
-            if len(clean) != 14 or not validar_cnpj(clean):
-                raise ValueError("CNPJ informado é inválido.")
-        else:
-            if len(clean) == 11 and clean.isdigit():
-                if not validar_cpf(clean):
-                    raise ValueError("CPF informado é inválido.")
-            elif len(clean) == 14:
-                if not validar_cnpj(clean):
-                    raise ValueError("CNPJ informado é inválido.")
-            else:
-                raise ValueError("Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ).")
+        if self.estado == EstadoEnum.EX and self.codigo_pais is not None:
+            pais = self.codigo_pais.strip()
+            if not pais or pais == "1058":
+                raise ValueError("Para cadastro no exterior (EX), informe um código de país válido diferente de 1058 (Brasil).")
+        if self.estado is not None and self.estado != EstadoEnum.EX and self.cep is not None:
+            cep_digits = re.sub(r'\D', '', str(self.cep))
+            if len(cep_digits) != 8:
+                raise ValueError("CEP deve conter exatamente 8 dígitos para cadastros nacionais.")
+        if self.cpf_cnpj:
+            _validate_cpf_cnpj_value(self.cpf_cnpj, getattr(self, "tipo_pessoa", None))
         return self
 
 class Cadastro(CadastroBase):  # RENOMEADO de CadastroRead para Cadastro
@@ -573,7 +582,7 @@ class EstoqueBase(BaseModel):
     rua: Optional[str] = None
     nivel: Optional[str] = None
     cor: Optional[str] = None
-    quantidade: int
+    quantidade: Decimal
     situacao: EstoqueSituacaoEnum = EstoqueSituacaoEnum.entrada
     observacoes: Optional[str] = None
 
@@ -587,7 +596,7 @@ class EstoqueUpdate(BaseModel):
     rua: Optional[str] = None
     nivel: Optional[str] = None
     cor: Optional[str] = None
-    quantidade: Optional[int] = None
+    quantidade: Optional[Decimal] = None
     situacao: Optional[EstoqueSituacaoEnum] = None
     observacoes: Optional[str] = None
 
@@ -1384,6 +1393,226 @@ class Relatorio(RelatorioBase):
     class Config:
         from_attributes = True
 
+
+# --- 15. Schemas de Processo de Importação ---
+
+class ProcessoImportacaoAdicaoBase(BaseModel):
+    n_adicao: int = 1
+    ncm: Optional[str] = Field(None, max_length=10)
+    aliquota_ii: Decimal = Decimal("0")
+    aliquota_ipi: Decimal = Decimal("0")
+    aliquota_pis: Decimal = Decimal("0")
+    aliquota_cofins: Decimal = Decimal("0")
+    aliquota_icms: Decimal = Decimal("0")
+    aliquota_fcp: Decimal = Decimal("0")
+    reducao_bc_icms: Decimal = Decimal("0")
+    beneficio_fiscal: Optional[str] = None
+    diferimento: bool = False
+
+
+class ProcessoImportacaoAdicaoCreate(ProcessoImportacaoAdicaoBase):
+    pass
+
+
+class ProcessoImportacaoAdicaoUpdate(BaseModel):
+    n_adicao: Optional[int] = None
+    ncm: Optional[str] = Field(None, max_length=10)
+    aliquota_ii: Optional[Decimal] = None
+    aliquota_ipi: Optional[Decimal] = None
+    aliquota_pis: Optional[Decimal] = None
+    aliquota_cofins: Optional[Decimal] = None
+    aliquota_icms: Optional[Decimal] = None
+    aliquota_fcp: Optional[Decimal] = None
+    reducao_bc_icms: Optional[Decimal] = None
+    beneficio_fiscal: Optional[str] = None
+    diferimento: Optional[bool] = None
+
+
+class ProcessoImportacaoAdicao(ProcessoImportacaoAdicaoBase):
+    id: int
+    id_empresa: int
+    id_processo: int
+    criado_em: Optional[datetime] = None
+    atualizado_em: Optional[datetime] = None
+
+
+class ProcessoImportacaoItemBase(BaseModel):
+    id_adicao: Optional[int] = None
+    id_produto: Optional[int] = None
+    n_adicao: int = 1
+    n_seq_adic: int = 1
+    codigo_fabricante: Optional[str] = None
+    descricao: Optional[str] = None
+    ncm: Optional[str] = Field(None, max_length=10)
+    unidade: Optional[str] = None
+    quantidade: Decimal = Decimal("1")
+    peso_liquido: Decimal = Decimal("0")
+    valor_unitario_moeda: Decimal = Decimal("0")
+    valor_fob_brl: Decimal = Decimal("0")
+    valor_aduaneiro_brl: Decimal = Decimal("0")
+    rateio_frete: Decimal = Decimal("0")
+    rateio_seguro: Decimal = Decimal("0")
+    rateio_afrmm: Decimal = Decimal("0")
+    rateio_siscomex: Decimal = Decimal("0")
+    rateio_despesas_aduaneiras: Decimal = Decimal("0")
+    bc_ii: Decimal = Decimal("0")
+    valor_ii: Decimal = Decimal("0")
+    valor_iof: Decimal = Decimal("0")
+    bc_ipi: Decimal = Decimal("0")
+    valor_ipi: Decimal = Decimal("0")
+    bc_pis: Decimal = Decimal("0")
+    valor_pis: Decimal = Decimal("0")
+    bc_cofins: Decimal = Decimal("0")
+    valor_cofins: Decimal = Decimal("0")
+    bc_icms: Decimal = Decimal("0")
+    valor_icms: Decimal = Decimal("0")
+    valor_fcp: Decimal = Decimal("0")
+    aliquota_ii: Optional[Decimal] = None
+    aliquota_ipi: Optional[Decimal] = None
+    aliquota_pis: Optional[Decimal] = None
+    aliquota_cofins: Optional[Decimal] = None
+    aliquota_icms: Optional[Decimal] = None
+    aliquota_fcp: Optional[Decimal] = None
+    reducao_bc_icms: Optional[Decimal] = None
+    custo_unitario_landed: Decimal = Decimal("0")
+    custo_anterior_snapshot: Optional[Decimal] = None
+    cfop: Optional[str] = "3102"
+    cst_icms: Optional[str] = None
+    csosn: Optional[str] = None
+    cst_ipi: Optional[str] = None
+    cst_pis_cofins: Optional[str] = None
+    numero_drawback: Optional[str] = None
+
+
+class ProcessoImportacaoItemCreate(ProcessoImportacaoItemBase):
+    pass
+
+
+class ProcessoImportacaoItemUpdate(BaseModel):
+    id_adicao: Optional[int] = None
+    id_produto: Optional[int] = None
+    n_adicao: Optional[int] = None
+    n_seq_adic: Optional[int] = None
+    codigo_fabricante: Optional[str] = None
+    descricao: Optional[str] = None
+    ncm: Optional[str] = Field(None, max_length=10)
+    unidade: Optional[str] = None
+    quantidade: Optional[Decimal] = None
+    peso_liquido: Optional[Decimal] = None
+    valor_unitario_moeda: Optional[Decimal] = None
+    aliquota_ii: Optional[Decimal] = None
+    aliquota_ipi: Optional[Decimal] = None
+    aliquota_pis: Optional[Decimal] = None
+    aliquota_cofins: Optional[Decimal] = None
+    aliquota_icms: Optional[Decimal] = None
+    aliquota_fcp: Optional[Decimal] = None
+    reducao_bc_icms: Optional[Decimal] = None
+    cfop: Optional[str] = None
+    cst_icms: Optional[str] = None
+    csosn: Optional[str] = None
+    cst_ipi: Optional[str] = None
+    cst_pis_cofins: Optional[str] = None
+    numero_drawback: Optional[str] = None
+
+
+class ProcessoImportacaoItem(ProcessoImportacaoItemBase):
+    id: int
+    id_empresa: int
+    id_processo: int
+    criado_em: Optional[datetime] = None
+    atualizado_em: Optional[datetime] = None
+
+
+class ProcessoImportacaoBase(BaseModel):
+    numero_processo: str = Field(..., max_length=50)
+    modalidade: ModalidadeImportacaoEnum = ModalidadeImportacaoEnum.DI
+    status: StatusProcessoImportacaoEnum = StatusProcessoImportacaoEnum.rascunho
+    id_fornecedor: Optional[int] = None
+    id_despachante: Optional[int] = None
+    id_adquirente_encomendante: Optional[int] = None
+    moeda: str = Field("USD", max_length=3)
+    taxa_cambio: Decimal = Decimal("1")
+    criterio_rateio: CriterioRateioImportacaoEnum = CriterioRateioImportacaoEnum.valor
+    numero_di: Optional[str] = Field(None, max_length=50)
+    data_registro: Optional[date] = None
+    local_desembaraco: Optional[str] = None
+    uf_desembaraco: Optional[str] = Field(None, max_length=2)
+    data_desembaraco: Optional[date] = None
+    via_transporte: Optional[str] = Field(None, max_length=4)
+    valor_afrmm: Decimal = Decimal("0")
+    tipo_intermedio: Optional[str] = Field(None, max_length=2)
+    cnpj_terceiro: Optional[str] = Field(None, max_length=18)
+    uf_terceiro: Optional[str] = Field(None, max_length=2)
+    codigo_exportador: Optional[str] = None
+    valor_frete_intl: Decimal = Decimal("0")
+    valor_seguro_intl: Decimal = Decimal("0")
+    valor_siscomex: Decimal = Decimal("0")
+    valor_capatazia: Decimal = Decimal("0")
+    valor_despachante: Decimal = Decimal("0")
+    outras_despesas_aduaneiras: Decimal = Decimal("0")
+    observacoes: Optional[str] = None
+
+
+class ProcessoImportacaoCreate(ProcessoImportacaoBase):
+    adicoes: List[ProcessoImportacaoAdicaoCreate] = Field(default_factory=list)
+    itens: List[ProcessoImportacaoItemCreate] = Field(default_factory=list)
+
+
+class ProcessoImportacaoUpdate(BaseModel):
+    numero_processo: Optional[str] = Field(None, max_length=50)
+    modalidade: Optional[ModalidadeImportacaoEnum] = None
+    status: Optional[StatusProcessoImportacaoEnum] = None
+    id_fornecedor: Optional[int] = None
+    id_despachante: Optional[int] = None
+    id_adquirente_encomendante: Optional[int] = None
+    moeda: Optional[str] = Field(None, max_length=3)
+    taxa_cambio: Optional[Decimal] = None
+    criterio_rateio: Optional[CriterioRateioImportacaoEnum] = None
+    numero_di: Optional[str] = Field(None, max_length=50)
+    data_registro: Optional[date] = None
+    local_desembaraco: Optional[str] = None
+    uf_desembaraco: Optional[str] = Field(None, max_length=2)
+    data_desembaraco: Optional[date] = None
+    via_transporte: Optional[str] = Field(None, max_length=4)
+    valor_afrmm: Optional[Decimal] = None
+    tipo_intermedio: Optional[str] = Field(None, max_length=2)
+    cnpj_terceiro: Optional[str] = Field(None, max_length=18)
+    uf_terceiro: Optional[str] = Field(None, max_length=2)
+    codigo_exportador: Optional[str] = None
+    valor_frete_intl: Optional[Decimal] = None
+    valor_seguro_intl: Optional[Decimal] = None
+    valor_siscomex: Optional[Decimal] = None
+    valor_capatazia: Optional[Decimal] = None
+    valor_despachante: Optional[Decimal] = None
+    outras_despesas_aduaneiras: Optional[Decimal] = None
+    observacoes: Optional[str] = None
+    adicoes: Optional[List[ProcessoImportacaoAdicaoCreate]] = None
+    itens: Optional[List[ProcessoImportacaoItemCreate]] = None
+
+
+class ProcessoImportacao(ProcessoImportacaoBase):
+    id: int
+    id_empresa: int
+    total_fob_moeda: Decimal = Decimal("0")
+    total_fob_brl: Decimal = Decimal("0")
+    total_valor_aduaneiro: Decimal = Decimal("0")
+    total_ii: Decimal = Decimal("0")
+    total_ipi: Decimal = Decimal("0")
+    total_pis: Decimal = Decimal("0")
+    total_cofins: Decimal = Decimal("0")
+    total_icms: Decimal = Decimal("0")
+    total_fcp: Decimal = Decimal("0")
+    total_outros_nfe: Decimal = Decimal("0")
+    total_nf: Decimal = Decimal("0")
+    id_pedido_nfe: Optional[int] = None
+    custo_anterior_snapshot: Optional[Any] = None
+    estoque_movimentado: bool = False
+    financeiro_gerado: bool = False
+    criado_em: Optional[datetime] = None
+    atualizado_em: Optional[datetime] = None
+    adicoes: List[ProcessoImportacaoAdicao] = Field(default_factory=list)
+    itens: List[ProcessoImportacaoItem] = Field(default_factory=list)
+
 # --- Atualização de Referências (AGORA USA OS NOMES CURTOS) ---
 def update_all_forward_refs():
     """Chame esta função no final do seu arquivo schemas.py."""
@@ -1412,5 +1641,8 @@ def update_all_forward_refs():
     NotaFiscalRecebida.model_rebuild()
     NfeInutilizacao.model_rebuild()
     EmailRegra.model_rebuild()
+    ProcessoImportacaoAdicao.model_rebuild()
+    ProcessoImportacaoItem.model_rebuild()
+    ProcessoImportacao.model_rebuild()
     
 update_all_forward_refs()
