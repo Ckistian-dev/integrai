@@ -221,6 +221,7 @@ const MainLayout = () => {
 
   const notasFiscaisItems = useMemo(() => [
     { name: 'Notas Fiscais de Produtos', path: '/notas_fiscais' },
+    { name: 'Processos de Importação', path: '/importacoes' },
     { name: 'Inutilização', path: '/nfe_inutilizacoes' },
     { name: 'DF-e', path: '/nfe_recebidas' },
   ], []);
@@ -235,7 +236,7 @@ const MainLayout = () => {
   const isFinanceiroActive = location.pathname.startsWith('/contas') || location.pathname.startsWith('/classificacao_contabil');
   const isUsuariosActive = location.pathname.startsWith('/usuarios') || location.pathname.startsWith('/perfis');
   const isEstoqueActive = location.pathname.startsWith('/estoque');
-  const isNotasFiscaisActive = location.pathname.startsWith('/notas_fiscais') || location.pathname.startsWith('/nfe_inutilizacoes') || location.pathname.startsWith('/nfe_recebidas');
+  const isNotasFiscaisActive = location.pathname.startsWith('/notas_fiscais') || location.pathname.startsWith('/importacoes') || location.pathname.startsWith('/nfe_inutilizacoes') || location.pathname.startsWith('/nfe_recebidas');
 
   const isPipelineListActive = useMemo(
     () => {

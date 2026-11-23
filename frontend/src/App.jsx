@@ -12,6 +12,8 @@ import GenericDispatcher from './pages/GenericDispatcher';
 import PermissionRoute from './components/layout/PermissionRoute';
 import MeliCallback from './pages/MeliCallback';
 import ShopeeCallback from './pages/ShopeeCallback';
+import ImportacoesList from './pages/importacoes/ImportacoesList';
+import ImportacaoWizard from './pages/importacoes/ImportacaoWizard';
 import { useAuth } from './contexts/AuthContext';
 
 // Componente para redirecionar para a primeira aba disponível
@@ -80,6 +82,16 @@ function App() {
             </PermissionRoute>
           } />
           <Route path="notas_fiscais/inutilizacoes" element={<Navigate to="/nfe_inutilizacoes" replace />} />
+          <Route path="importacoes" element={
+            <PermissionRoute module="notas_fiscais">
+              <ImportacoesList />
+            </PermissionRoute>
+          } />
+          <Route path="importacoes/:id" element={
+            <PermissionRoute module="notas_fiscais">
+              <ImportacaoWizard />
+            </PermissionRoute>
+          } />
 
           {/* Rotas Genéricas (Dispatcher) */}
           <Route path=":modelName/:statusFilter?" element={

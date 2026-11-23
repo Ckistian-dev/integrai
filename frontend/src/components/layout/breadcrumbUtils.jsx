@@ -14,6 +14,7 @@ export const MODULE_MAP = {
   produtos:                 { module: 'Produtos', modulePath: '/produtos' },
   pedidos:                  { module: 'Pedidos', modulePath: '/pedidos/Todos' },
   notas_fiscais:            { module: 'Notas Fiscais', modulePath: '/notas_fiscais' },
+  importacoes:              { module: 'Notas Fiscais', modulePath: '/notas_fiscais' },
   embalagens:               { module: 'Embalagens', modulePath: '/embalagens' },
   estoque:                  { module: 'Estoque', modulePath: '/estoque/Saldo' },
   contas:                   { module: 'Financeiro', modulePath: '/contas' },
@@ -57,6 +58,7 @@ export const HUMAN_MODEL_NAMES = {
   nfe_inutilizacoes: 'Inutilizações de NF-e',
   nfe_inutilizacao: 'Inutilização de NF-e',
   notas_fiscais: 'Notas Fiscais',
+  importacoes: 'Processos de Importação',
 };
 
 /**
@@ -189,7 +191,7 @@ export const isPathAccessible = (path, user) => {
   }
 
   // Notas Fiscais
-  if (cleanPath.startsWith('/notas_fiscais')) {
+  if (cleanPath.startsWith('/notas_fiscais') || cleanPath.startsWith('/importacoes')) {
     return permissions.notas_fiscais?.acesso === true;
   }
 

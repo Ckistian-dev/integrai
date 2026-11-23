@@ -62,7 +62,9 @@ const FaturamentoModal = ({
     const ufDestino = pedido.cliente.estado;
     let localizacaoDestino = '';
     
-    if (ufOrigem && ufDestino) {
+    if (ufDestino === 'EX') {
+        localizacaoDestino = 'Exterior';
+    } else if (ufOrigem && ufDestino) {
         localizacaoDestino = (ufOrigem === ufDestino) ? 'Interna' : 'Interestadual';
     }
 
