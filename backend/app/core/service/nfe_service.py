@@ -3648,6 +3648,9 @@ class NFeService:
                     self._limpar_formatacao(self.empresa.cidade_ibge)
                 )
 
+            # [NOVO] INJEÇÃO DO DFeReferenciado POR ITEM (NT 2025.002 / RTC - Regra VC02-14)
+            self._inject_dfe_referenciado(root, pedido, fin_nfe)
+
             # ==============================================================================
             # 1. INJEÇÃO DO vTotTrib (FIX CRÍTICO 685)
             # MOVIDO PARA ANTES DA SANITIZAÇÃO
@@ -4546,6 +4549,85 @@ class NFeService:
                             total_node.append(child)
         except Exception as e:
             print(f"Erro ao injetar IBSCBS: {e}")
+
+    def _inject_dfe_referenciado(self, root, pedido: models.Pedido, fin_nfe: int):
+        """
+        Injeta o grupo DFeReferenciado em cada item (<det>) da NF-e conforme a NT 2025.002 (Reforma Tributária / RTC)
+        e a regra de validação VC02-14 da SEFAZ para operações de devolução (finNFe=4).
+        
+        Remove a tag <NFref> do cabeçalho (<ide>) para devoluções a fim de evitar a Rejeição 1010
+        (NF-e com referenciamento de documento a nível de nota e a nível de item).
+        """
+        try:
+            is_devolucao = (str(fin_nfe) == '4') or (pedido.tipo_operacao and 'devolucao' in str(pedido.tipo_operacao).lower())
+            if not is_devolucao:
+                return
+
+            chave_ref = (pedido.chave_nfe_referencia or '').strip()
+            if not chave_ref or len(chave_ref) != 44:
+                return
+
+            ns_map = "http://www.portalfiscal.inf.br/nfe"
+
+            # 1. Mapeia itens de origem a partir da nota referenciada salva no banco (se existir)
+            itens_origem_map = {}
+            ref_db = self.db.query(models.Pedido).filter(models.Pedido.chave_acesso == chave_ref).first()
+            if ref_db:
+                # Tenta mapear pelo XML autorizado da nota original
+                if ref_db.xml_autorizado:
+                    try:
+                        xml_orig = etree.fromstring(ref_db.xml_autorizado.encode('utf-8'))
+                        for det_orig in xml_orig.xpath('//*[local-name()="det"]'):
+                            n_orig = det_orig.get('nItem')
+                            cprod_nodes = det_orig.xpath('.//*[local-name()="cProd"]')
+                            if cprod_nodes and n_orig:
+                                cprod_val = cprod_nodes[0].text.strip()
+                                itens_origem_map[cprod_val] = int(n_orig)
+                    except Exception as e:
+                        print(f"DEBUG: Erro ao mapear itens pelo XML da nota referenciada: {e}")
+
+                # Fallback: mapeia pela lista de itens JSON no banco
+                if not itens_origem_map and ref_db.itens:
+                    for idx, item_orig in enumerate(ref_db.itens):
+                        sku = item_orig.get('sku')
+                        pid = item_orig.get('id_produto') or item_orig.get('produto_id')
+                        if sku:
+                            itens_origem_map[str(sku).strip()] = idx + 1
+                        if pid:
+                            itens_origem_map[f"id_{pid}"] = idx + 1
+
+            # 2. Injeta <DFeReferenciado> em cada <det>
+            dets = root.xpath('//*[local-name()="det"]')
+            for i, det in enumerate(dets):
+                n_item_origem = None
+                cprod_nodes = det.xpath('.//*[local-name()="cProd"]')
+                if cprod_nodes:
+                    cprod = cprod_nodes[0].text.strip()
+                    if cprod in itens_origem_map:
+                        n_item_origem = itens_origem_map[cprod]
+
+                # Fallback se não encontrou o item no mapa: assume índice sequencial 1-based
+                if not n_item_origem:
+                    n_item_origem = i + 1
+
+                # Previne duplicações
+                if det.find(f'{{{ns_map}}}DFeReferenciado') is None and det.find('DFeReferenciado') is None:
+                    dfe_ref = etree.Element(f'{{{ns_map}}}DFeReferenciado')
+                    etree.SubElement(dfe_ref, f'{{{ns_map}}}chaveAcesso').text = chave_ref
+                    etree.SubElement(dfe_ref, f'{{{ns_map}}}nItem').text = str(n_item_origem)
+                    
+                    # Adiciona ao det na ordem do XSD
+                    # Ordem do XSD para det: prod, imposto, impostoDevol, infAdProd, obsItem, DFeReferenciado
+                    det.append(dfe_ref)
+                    print(f"DEBUG: DFeReferenciado injetado no item {det.get('nItem')}: chave={chave_ref}, nItem={n_item_origem}")
+
+            # 3. Remove <NFref> de <ide> para devolução a fim de evitar a Rejeição 1010
+            for nfref in root.xpath('//*[local-name()="ide"]/*[local-name()="NFref"]'):
+                nfref.getparent().remove(nfref)
+                print("DEBUG: NFref removido de ide para devolução (evita Rejeição 1010).")
+
+        except Exception as e:
+            print(f"Erro ao injetar DFeReferenciado: {e}")
 
     def _executar_integracoes_faturamento(self, pedido: models.Pedido, xml_str: str, pdf_b64: str) -> Tuple[dict, dict, dict]:
         """

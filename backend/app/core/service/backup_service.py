@@ -96,18 +96,15 @@ def perform_database_backup():
             logger.error(f"Backup: Erro no pg_dump: {result.stderr}")
             raise Exception(f"pg_dump falhou com código {result.returncode}: {result.stderr}")
             
-        logger.info(f"Backup: pg_dump concluído com sucesso. Tamanho: {os.path.getsize(temp_path)} bytes.")
-        
-        # 3. Ler os bytes do arquivo gerado
-        with open(temp_path, "rb") as f:
-            backup_bytes = f.read()
+        file_size_bytes = os.path.getsize(temp_path)
+        logger.info(f"Backup: pg_dump concluído com sucesso. Tamanho: {file_size_bytes} bytes ({file_size_bytes / (1024*1024):.2f} MB).")
             
-        # 4. Fazer upload para o Google Drive
+        # 3. Fazer upload para o Google Drive via streaming direto de disco (sem sobrecarregar RAM)
         folder_id = settings.GOOGLE_DRIVE_FOLDER_ID
-        logger.info(f"Backup: Enviando backup '{filename}' para a pasta do Google Drive (ID: {folder_id})...")
+        logger.info(f"Backup: Enviando backup '{filename}' via streaming para o Google Drive (ID da pasta: {folder_id})...")
         file_id = drive_service.upload_file(
-            file_content_bytes=backup_bytes,
             file_name=filename,
+            file_path=temp_path,
             parent_folder_id=folder_id,
             mime_type="application/octet-stream"
         )
@@ -145,8 +142,8 @@ async def backup_scheduler_loop():
             # 1. Obter a hora atual no fuso horário de SP
             now_local = datetime.now(sp_tz)
             
-            # 2. Definir o próximo horário de execução para hoje às 3:00 AM
-            target_time = now_local.replace(hour=3, minute=0, second=0, microsecond=0)
+            # 2. Definir o próximo horário de execução para hoje às 3:15 AM (escalonado para não coincidir com outros serviços às 3:00 AM)
+            target_time = now_local.replace(hour=3, minute=15, second=0, microsecond=0)
             
             # 3. Se já passou das 3:00 AM hoje, agenda para amanhã às 3:00 AM
             if now_local >= target_time:

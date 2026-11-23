@@ -733,6 +733,17 @@ def backfill_meli_fields_from_observacao(engine: Engine):
         logger.error(f"[BACKFILL MELI] Erro durante backfill de campos do ML: {e}")
 
 
+def _get_db_enum_labels(col_type) -> list[str]:
+    """Retorna os labels exatos que o SQLAlchemy envia/le no PostgreSQL para uma coluna Enum."""
+    enums_values = getattr(col_type, 'enums', None)
+    if enums_values:
+        return [str(v) for v in enums_values]
+    enum_class = getattr(col_type, 'enum_class', None)
+    if enum_class:
+        return [e.name for e in enum_class]
+    return []
+
+
 def sync_missing_columns_and_enums(engine: Engine, base):
     """
     Sincroniza automaticamente todos os tipos ENUM e todas as novas colunas
@@ -755,7 +766,9 @@ def sync_missing_columns_and_enums(engine: Engine, base):
             enums_values = getattr(col_type, 'enums', None)
 
             if enum_class or enums_values:
-                vals = [e.value if hasattr(e, 'value') else str(e) for e in (enum_class or enums_values)]
+                vals = _get_db_enum_labels(col_type)
+                if not vals:
+                    continue
                 e_name = enum_name or (enum_class.__name__.lower() if enum_class else f"{table_name}_{column.name}_enum")
                 
                 try:
@@ -773,10 +786,10 @@ def sync_missing_columns_and_enums(engine: Engine, base):
                             for v in vals:
                                 try:
                                     conn.execute(text(f'ALTER TYPE "{e_name}" ADD VALUE IF NOT EXISTS \'{v}\''))
-                                except Exception:
-                                    pass
+                                except Exception as val_err:
+                                    logger.warning(f"[SYNC] Falha ao adicionar valor '{v}' ao enum '{e_name}': {val_err}")
                 except Exception as enum_err:
-                    logger.debug(f"[SYNC] Aviso na sincronização do enum '{e_name}': {enum_err}")
+                    logger.warning(f"[SYNC] Aviso na sincronização do enum '{e_name}': {enum_err}")
 
     # 2. Sincronização de Novas Colunas em todas as tabelas
     added_count = 0
@@ -884,13 +897,13 @@ def sync_database_schema(engine: Engine, base):
         except Exception as rastreio_sync_err:
             logger.debug(f"[SYNC] Garantia coluna rastreio_enviado em pedidos: {rastreio_sync_err}")
 
-        # 2e. Garante novos valores no ENUM pedidosituacaoenum
+        # 2e. Garante novos valores no ENUM pedidosituacaoenum (nomes usados pelo SQLAlchemy + labels legados)
         try:
             with engine.begin() as conn:
-                conn.execute(text('ALTER TYPE "pedidosituacaoenum" ADD VALUE IF NOT EXISTS \'Saiu para Entrega\''))
-                conn.execute(text('ALTER TYPE "pedidosituacaoenum" ADD VALUE IF NOT EXISTS \'Entregue\''))
+                for enum_label in ('despachado', 'saiu_para_entrega', 'entregue', 'Saiu para Entrega', 'Entregue'):
+                    conn.execute(text(f'ALTER TYPE "pedidosituacaoenum" ADD VALUE IF NOT EXISTS \'{enum_label}\''))
         except Exception as enum_sync_err:
-            logger.debug(f"[SYNC] Garantia novos valores pedidosituacaoenum: {enum_sync_err}")
+            logger.warning(f"[SYNC] Garantia novos valores pedidosituacaoenum: {enum_sync_err}")
 
         # 3. Migração id_sequencial (fases 1 e 2 sempre rodam; fase 3 só uma vez)
         try:

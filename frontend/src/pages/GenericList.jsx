@@ -1102,7 +1102,7 @@ const GenericList = () => {
         }
 
         if (isNotasFiscaisView || statusFilter === 'Nota Fiscal') {
-          params.situacao = "Expedição,Despachado,Cancelado";
+          params.situacao = "Expedição,Despachado,Saiu para Entrega,Entregue,Cancelado";
         } else if (statusFilter && statusFilter !== 'Todos') {
           params.situacao = statusFilter;
         }
@@ -1649,8 +1649,11 @@ const GenericList = () => {
                 ? `/shopee/pedidos/${orderId}/importar`
                 : `/magento/pedidos/${orderId}/importar`;
 
-          await api.post(endpoint);
+          const res = await api.post(endpoint);
           successCount++;
+          if (res?.data?.warning) {
+            toast.warning(res.data.warning);
+          }
 
           // Atualiza o estado local para refletir a importação
           setData(prev => prev.map(item =>
@@ -2291,7 +2294,7 @@ const GenericList = () => {
 
       // Adiciona filtro de situação (abas)
       if (isNotasFiscaisView || statusFilter === 'Nota Fiscal') {
-        params.situacao = "Expedição,Despachado,Finalizado,Cancelado";
+        params.situacao = "Expedição,Despachado,Saiu para Entrega,Entregue,Cancelado";
       } else if (statusFilter && statusFilter !== 'Todos') {
         params.situacao = statusFilter;
       }

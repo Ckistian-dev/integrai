@@ -1,6 +1,7 @@
 import logging
 import json
 import httpx
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.orm import Session
 from typing import Any, Optional, Dict, List
@@ -192,9 +193,13 @@ async def meli_notification_callback(
     # Identifica a empresa correspondente às credenciais / app_id
     id_empresa = None
     if user_id_ml:
-        cred = db.query(models.MeliCredentials).filter(models.MeliCredentials.user_id_ml == int(user_id_ml)).first()
-        if cred:
-            id_empresa = cred.id_empresa
+        try:
+            uid_int = int(user_id_ml)
+            cred = db.query(models.MeliCredentials).filter(models.MeliCredentials.user_id_ml == uid_int).first()
+            if cred:
+                id_empresa = cred.id_empresa
+        except (TypeError, ValueError):
+            logger.warning(f"Webhook ML com user_id inválido: {user_id_ml}")
 
     if not id_empresa and app_id:
         cfg = db.query(models.MeliConfiguracao).filter(models.MeliConfiguracao.app_id == str(app_id)).first()
@@ -203,10 +208,6 @@ async def meli_notification_callback(
 
     if not id_empresa:
         logger.warning(f"Webhook ML rejeitado por segurança: nenhuma empresa correspondente para user_id={user_id_ml}, app_id={app_id}")
-        return {"status": "warning", "message": "Empresa não identificada"}
-
-    if not id_empresa:
-        logger.warning(f"Webhook ML recebido mas nenhuma empresa correspondente foi encontrada para user_id={user_id_ml}, app_id={app_id}")
         return {"status": "warning", "message": "Empresa não identificada"}
 
     try:
@@ -315,11 +316,16 @@ async def atualizar_status_pedido_ml(
 
     service = MeliService(db, current_user.id_empresa)
     success = await service.update_meli_order_status(pedido, target_status=target_status, is_manual=True)
+    tracking_res = None
+    if tracking_url and str(tracking_url).strip():
+        tracking_res = await service.send_meli_tracking_link(pedido, tracking_url=str(tracking_url).strip(), force=True)
     return {
         "success": success,
-        "message": f"Status atualizado para '{target_status or pedido.meli_status_envio}' no Mercado Livre com sucesso!" if success else "Não foi possível atualizar o status no Mercado Livre.",
+        "message": f"Status atualizado para '{target_status or pedido.meli_status_envio}' no Mercado Livre com sucesso!" if success else (service.last_sync_info.get("error") or service.last_sync_info.get("message") or "Não foi possível atualizar o status no Mercado Livre."),
         "status_envio": pedido.meli_status_envio,
-        "historico": pedido.meli_historico
+        "historico": pedido.meli_historico,
+        "detalhes_sync": service.last_sync_info,
+        "rastreio": tracking_res,
     }
 
 
@@ -404,20 +410,30 @@ async def sincronizar_entregas_pendentes_meli(
 
     hoje = datetime.now().date()
 
+    def _is_really_delivered_text(val: Optional[str]) -> bool:
+        if not val:
+            return False
+        norm = str(val).strip().lower()
+        if any(neg in norm for neg in ("not_delivered", "to_be_delivered", "nao entregue", "não entregue", "falha", "averiguar")):
+            return False
+        return "delivered" in norm or "entregue" in norm
+
     # 1. Pedidos entregues no ML que precisam ser atualizados localmente no ERP
-    pedidos_locais_a_atualizar = db.query(models.Pedido).filter(
+    candidatos_locais = db.query(models.Pedido).filter(
         models.Pedido.id_empresa == current_user.id_empresa,
         or_(
             models.Pedido.meli_order_id.isnot(None),
             models.Pedido.meli_pack_id.isnot(None),
             models.Pedido.meli_shipment_id.isnot(None),
             models.Pedido.origem_venda.ilike("%mercado livre%"),
-            models.Pedido.observacao.ilike("%pedido ml%")
+            models.Pedido.observacao.ilike("%pedido ml%"),
+            models.Pedido.observacao.ilike("%id ml:%")
         ),
         models.Pedido.meli_status_envio.ilike("%delivered%"),
         models.Pedido.situacao != models.PedidoSituacaoEnum.entregue,
         models.Pedido.situacao != models.PedidoSituacaoEnum.cancelado
     ).all()
+    pedidos_locais_a_atualizar = [p for p in candidatos_locais if _is_really_delivered_text(p.meli_status_envio)]
 
     total_locais_atualizados = 0
     for ped in pedidos_locais_a_atualizar:
@@ -432,15 +448,17 @@ async def sincronizar_entregas_pendentes_meli(
         db.commit()
 
     # 2. Pedidos entregues localmente/transportadora que precisam ser enviados ao ML
-    pedidos_ml_a_transmitir = db.query(models.Pedido).filter(
+    candidatos_ml = db.query(models.Pedido).filter(
         models.Pedido.id_empresa == current_user.id_empresa,
         or_(
             models.Pedido.meli_order_id.isnot(None),
             models.Pedido.meli_pack_id.isnot(None),
             models.Pedido.meli_shipment_id.isnot(None),
             models.Pedido.origem_venda.ilike("%mercado livre%"),
-            models.Pedido.observacao.ilike("%pedido ml%")
+            models.Pedido.observacao.ilike("%pedido ml%"),
+            models.Pedido.observacao.ilike("%id ml:%")
         ),
+        models.Pedido.situacao != models.PedidoSituacaoEnum.cancelado,
         or_(
             models.Pedido.situacao.in_([models.PedidoSituacaoEnum.entregue]),
             models.Pedido.status_intelipost.ilike("%delivered%"),
@@ -451,6 +469,10 @@ async def sincronizar_entregas_pendentes_meli(
             ~models.Pedido.meli_status_envio.ilike("%delivered%")
         )
     ).all()
+    pedidos_ml_a_transmitir = [
+        p for p in candidatos_ml
+        if p.situacao == models.PedidoSituacaoEnum.entregue or _is_really_delivered_text(p.status_intelipost)
+    ]
 
     results = []
     for ped in pedidos_ml_a_transmitir:

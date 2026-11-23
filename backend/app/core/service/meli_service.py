@@ -8,6 +8,7 @@ import logging
 import io
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
+from sqlalchemy import func, cast, String
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from app.core.db import models
@@ -184,6 +185,7 @@ class MeliService:
         self.db = db
         self.id_empresa = id_empresa
         self.base_url = "https://api.mercadolibre.com"
+        self.last_sync_info: Dict[str, Any] = {}
         logger.debug(f"Inicializando MeliService para empresa {id_empresa}")
         
         # Carrega configurações
@@ -592,6 +594,108 @@ class MeliService:
         logger.info(f"Novo cliente criado com ID ERP: {novo_cliente.id}")
         return novo_cliente
 
+    @staticmethod
+    def _extract_attr_value(attributes: Optional[List[dict]], target_ids: tuple) -> Optional[str]:
+        """Extrai o primeiro value_name não vazio de uma lista de atributos do ML."""
+        if not attributes:
+            return None
+        for attr in attributes:
+            if not isinstance(attr, dict):
+                continue
+            attr_id = str(attr.get("id") or "").upper()
+            attr_name = str(attr.get("name") or "").upper()
+            if attr_id in target_ids or attr_name in target_ids:
+                val = attr.get("value_name")
+                if val is not None and str(val).strip():
+                    return str(val).strip()
+        return None
+
+    def _extract_gtin_from_ml_item(self, item_data: dict) -> Optional[str]:
+        """Extrai GTIN/EAN do item do ML quando disponível."""
+        item_info = item_data.get("item") or {}
+        for key in ("gtin", "ean"):
+            val = item_info.get(key)
+            if val is not None and str(val).strip():
+                return str(val).strip()
+        return self._extract_attr_value(item_info.get("variation_attributes"), ("GTIN", "EAN"))
+
+    async def _extract_sku_from_ml_item(self, item_data: dict, client_http=None) -> str:
+        """Extrai o SKU real do item/variação do ML antes de recorrer ao fallback ML-{id}."""
+        item_info = item_data.get("item") or {}
+
+        for candidate in (
+            item_info.get("seller_sku"),
+            item_info.get("seller_custom_field"),
+            self._extract_attr_value(item_info.get("variation_attributes"), ("SELLER_SKU", "SKU")),
+        ):
+            if candidate is not None and str(candidate).strip():
+                return str(candidate).strip()
+
+        item_id = item_info.get("id")
+        variation_id = item_info.get("variation_id")
+
+        if client_http and item_id:
+            if variation_id:
+                try:
+                    var_resp = await client_http.get(f"{self.base_url}/items/{item_id}/variations/{variation_id}")
+                    if var_resp.status_code == 200:
+                        var_data = var_resp.json() or {}
+                        for candidate in (
+                            var_data.get("seller_sku"),
+                            var_data.get("seller_custom_field"),
+                            self._extract_attr_value(var_data.get("attributes"), ("SELLER_SKU", "SKU")),
+                        ):
+                            if candidate is not None and str(candidate).strip():
+                                return str(candidate).strip()
+                except Exception as e:
+                    logger.warning(f"Falha ao consultar variação {variation_id} do item {item_id} no ML: {e}")
+
+            try:
+                item_resp = await client_http.get(f"{self.base_url}/items/{item_id}")
+                if item_resp.status_code == 200:
+                    full_item = item_resp.json() or {}
+                    for candidate in (
+                        full_item.get("seller_custom_field"),
+                        self._extract_attr_value(full_item.get("attributes"), ("SELLER_SKU", "SKU")),
+                    ):
+                        if candidate is not None and str(candidate).strip():
+                            return str(candidate).strip()
+            except Exception as e:
+                logger.warning(f"Falha ao consultar item {item_id} no ML para obter SKU: {e}")
+
+        return f"ML-{item_id}"
+
+    def _find_product_for_ml_item(self, sku: str, item_data: dict) -> Optional[models.Produto]:
+        """Busca produto existente no ERP por SKU (case-insensitive), GTIN ou variações."""
+        sku_clean = str(sku).strip() if sku else ""
+
+        if sku_clean:
+            produto = self.db.query(models.Produto).filter(
+                func.lower(models.Produto.sku) == sku_clean.lower(),
+                models.Produto.id_empresa == self.id_empresa,
+            ).first()
+            if produto:
+                return produto
+
+        gtin = self._extract_gtin_from_ml_item(item_data)
+        if gtin:
+            produto = self.db.query(models.Produto).filter(
+                models.Produto.gtin == gtin,
+                models.Produto.id_empresa == self.id_empresa,
+            ).first()
+            if produto:
+                return produto
+
+        if sku_clean:
+            produto = self.db.query(models.Produto).filter(
+                models.Produto.id_empresa == self.id_empresa,
+                cast(models.Produto.variacoes, String).ilike(f'%"{sku_clean}"%'),
+            ).first()
+            if produto:
+                return produto
+
+        return None
+
     def _create_product_from_ml_item(self, item_data: dict, sku: str) -> models.Produto:
         """Cria um produto novo baseado nos dados do item do ML"""
         logger.info(f"Criando produto automático para SKU: {sku}")
@@ -877,17 +981,8 @@ class MeliService:
         peso_bruto_total = 0.0
         
         for item in ml_order.get('order_items', []):
-            sku = item['item'].get('seller_sku')
-            
-            # Validação básica de SKU
-            if not sku:
-                 # Fallback: Tenta criar um SKU baseado no ID do item se não tiver
-                 sku = f"ML-{item['item']['id']}"
-            
-            produto = self.db.query(models.Produto).filter(
-                models.Produto.sku == sku,
-                models.Produto.id_empresa == self.id_empresa
-            ).first()
+            sku = await self._extract_sku_from_ml_item(item, client_http=client_http)
+            produto = self._find_product_for_ml_item(sku, item)
 
             if not produto:
                 produto = self._create_product_from_ml_item(item, sku)
@@ -914,7 +1009,7 @@ class MeliService:
             total_ipi_global += valor_ipi
 
             itens_erp.append({
-                "id_produto": produto.id_sequencial,
+                "id_produto": produto.id_sequencial if produto.id_sequencial is not None else produto.id,
                 "sku": produto.sku,
                 "descricao": produto.descricao,
                 "gtin": produto.gtin or "SEM GTIN",
@@ -1347,7 +1442,7 @@ class MeliService:
 
         logger.info(f"Tentando upload XML Mercado Livre com IDs: shipment_id={shipment_id}, pack_id={pack_id}, order_id={order_id}")
 
-        params = {"siteId": "MLB", "site_id": "MLB"}
+        params = {"siteId": "MLB"}
         errors_logged = []
 
         def is_already_sent_response(resp_status: int, resp_text: str) -> bool:
@@ -1357,8 +1452,9 @@ class MeliService:
             return False
 
         def check_biller_error(resp_status: int, resp_text: str):
-            if resp_status == 403 and "biller" in resp_text.lower():
-                return {"status": "warning", "message": "Upload ignorado: Sua conta está configurada para usar o Faturador do Mercado Livre. Desative-o no painel do ML para emitir pelo ERP."}
+            txt = resp_text.lower()
+            if resp_status == 403 and ("biller" in txt or "not_allowed" in txt or "access denied" in txt):
+                return {"status": "warning", "message": "Upload ignorado: Sua conta está configurada para usar o Faturador do Mercado Livre ou envio não permitido para esta modalidade."}
             return None
 
         # --- ESTRATÉGIA 1: POST /shipments/{shipment_id}/invoice_data com Raw XML (Content-Type: application/xml) ---
@@ -1411,38 +1507,11 @@ class MeliService:
                 logger.debug(f"Exceção na tentativa 2: {e}")
                 errors_logged.append(f"Raw text/xml erro interno: {e}")
 
-        # --- ESTRATÉGIA 3: POST /shipments/{shipment_id}/invoice_data com Multipart (fiscal_document) ---
-        if shipment_id:
-            try:
-                url_ship_mp = f"{self.base_url}/shipments/{shipment_id}/invoice_data"
-                logger.debug(f"Tentativa 3 (Shipment Multipart): {url_ship_mp}")
-                files = {
-                    'fiscal_document': ('nfe.xml', xml_bytes, 'application/xml')
-                }
-                resp3 = await client.post(url_ship_mp, files=files, params=params)
-                
-                biller_warn = check_biller_error(resp3.status_code, resp3.text)
-                if biller_warn:
-                    return biller_warn
-
-                if resp3.status_code in [200, 201]:
-                    logger.info(f"✅ XML anexado com sucesso via multipart em shipment {shipment_id}")
-                    return {"status": "success"}
-                elif is_already_sent_response(resp3.status_code, resp3.text):
-                    return {"status": "already_sent"}
-                else:
-                    err_str = f"Shipment Multipart ({resp3.status_code}): {resp3.text}"
-                    errors_logged.append(err_str)
-                    logger.debug(f"Tentativa 3 não concluída: {err_str}")
-            except Exception as e:
-                logger.debug(f"Exceção na tentativa 3: {e}")
-                errors_logged.append(f"Shipment Multipart erro interno: {e}")
-
-        # --- ESTRATÉGIA 4: POST /packs/{pack_id}/fiscal_documents com Multipart (Apenas quando pack_id existe) ---
+        # --- ESTRATÉGIA 3: POST /packs/{pack_id}/fiscal_documents com Multipart (Apenas quando pack_id existe) ---
         if pack_id:
             try:
                 url_pack_mp = f"{self.base_url}/packs/{pack_id}/fiscal_documents"
-                logger.debug(f"Tentativa 4 (Pack Multipart): {url_pack_mp}")
+                logger.debug(f"Tentativa 3 (Pack Multipart): {url_pack_mp}")
                 files = {
                     'fiscal_document': ('nfe.xml', xml_bytes, 'application/xml')
                 }
@@ -1460,9 +1529,9 @@ class MeliService:
                 else:
                     err_str = f"Pack Fiscal Documents ({resp4.status_code}): {resp4.text}"
                     errors_logged.append(err_str)
-                    logger.debug(f"Tentativa 4 não concluída: {err_str}")
+                    logger.debug(f"Tentativa 3 não concluída: {err_str}")
             except Exception as e:
-                logger.debug(f"Exceção na tentativa 4: {e}")
+                logger.debug(f"Exceção na tentativa 3: {e}")
                 errors_logged.append(f"Pack Fiscal Documents erro interno: {e}")
 
         # Se todas as tentativas válidas falharam
@@ -1543,13 +1612,24 @@ class MeliService:
                 pedido.meli_logistic_type = m_log.group(1).strip()
 
             if ids:
-                try:
-                    self.db.add(pedido)
-                    self.db.commit()
-                except Exception:
-                    pass
+                self.db.add(pedido)
+                self._safe_commit(f"IDs ML extraídos no pedido #{getattr(pedido, 'id', '?')}")
 
         return ids
+
+    def _safe_commit(self, context: str = "") -> bool:
+        """Executa commit com rollback automático em caso de erro para não deixar a sessão em PendingRollbackError."""
+        try:
+            self.db.commit()
+            return True
+        except Exception as e:
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+            if context:
+                logger.warning(f"Erro ao salvar {context}: {e}")
+            return False
 
     def _add_meli_history_entry(self, pedido, entry: dict):
         """Adiciona uma ocorrência ao histórico de eventos do Mercado Livre no pedido (similar ao da Intelipost)."""
@@ -1563,12 +1643,12 @@ class MeliService:
             flag_modified(pedido, "meli_historico")
         except Exception:
             pass
-        try:
-            self.db.add(pedido)
-            self.db.commit()
-            self.db.refresh(pedido)
-        except Exception as e:
-            logger.warning(f"Erro ao salvar meli_historico no pedido #{pedido.id}: {e}")
+        self.db.add(pedido)
+        if self._safe_commit(f"meli_historico no pedido #{pedido.id}"):
+            try:
+                self.db.refresh(pedido)
+            except Exception:
+                pass
 
     def _get_status_ref_name(self, status: str, substatus: Optional[str] = None) -> str:
         """Retorna o nome de referência amigável do status/substatus no Mercado Livre."""
@@ -1673,21 +1753,25 @@ class MeliService:
                     ]:
                         pedido.situacao = models.PedidoSituacaoEnum.despachado
 
-                try:
-                    self.db.add(pedido)
-                    self.db.commit()
-                except Exception:
-                    pass
+                self.db.add(pedido)
+                self._safe_commit(f"metadados do envio {shipment_id}")
 
             # 3. Validação de Modalidade: seller_notifications é exclusivo de ME1
-            if mode and mode != 'me1':
-                logger.info(f"Envio {shipment_id} é modalidade '{mode}'. O endpoint seller_notifications V2 é exclusivo para ME1. O Mercado Livre gerencia o rastreio automaticamente.")
+            if mode != 'me1':
+                mode_label = mode.upper() if mode else "DESCONHECIDA"
+                logger.info(f"Envio {shipment_id} é modalidade '{mode or 'vazia'}'. O endpoint seller_notifications V2 é exclusivo para ME1. O Mercado Livre gerencia o rastreio automaticamente.")
+                self.last_sync_info = {
+                    "updated": False,
+                    "skipped_mode": mode or "unknown",
+                    "shipment_id": str(shipment_id),
+                    "message": f"Envio {shipment_id} é modalidade {mode_label} (gerenciada pelo Mercado Livre); alteração de status via API não é permitida."
+                }
                 if pedido:
                     self._add_meli_history_entry(pedido, {
                         "status": current_status,
                         "substatus": current_substatus,
-                        "nome_referencia": f"Modalidade {mode.upper()}",
-                        "comentario": f"Envio {shipment_id} é modalidade {mode.upper()}. O rastreamento é gerenciado diretamente pela malha logística do Mercado Livre.",
+                        "nome_referencia": f"Modalidade {mode_label}",
+                        "comentario": f"Envio {shipment_id} é modalidade {mode_label}. O rastreamento é gerenciado diretamente pela malha logística do Mercado Livre.",
                         "data_evento": datetime.now(timezone.utc).isoformat(),
                         "tracking_number": tracking_number,
                         "tracking_url": tracking_url,
@@ -1695,7 +1779,7 @@ class MeliService:
                         "shipment_id": str(shipment_id),
                         "origem": "envio_erp",
                         "sucesso": True,
-                        "mensagem": f"Modalidade {mode.upper()} gerenciada pelo Mercado Livre",
+                        "mensagem": f"Modalidade {mode_label} gerenciada pelo Mercado Livre",
                         "registrado_em": datetime.now(timezone.utc).isoformat()
                     })
                 return True
@@ -1727,6 +1811,7 @@ class MeliService:
             # 5. Validação de transições finais e irreversíveis
             if current_status == 'delivered':
                 logger.info(f"Envio {shipment_id} já está finalizado como 'delivered' (irreversível). Nenhuma alteração permitida.")
+                self.last_sync_info = {"updated": False, "already_final": True, "status": "delivered", "shipment_id": str(shipment_id)}
                 if pedido and pedido.situacao != getattr(models.PedidoSituacaoEnum, 'entregue', None):
                     if hasattr(models, 'PedidoSituacaoEnum') and hasattr(models.PedidoSituacaoEnum, 'entregue'):
                         pedido.situacao = models.PedidoSituacaoEnum.entregue
@@ -1734,19 +1819,18 @@ class MeliService:
                         pedido.data_entrega = datetime.now(timezone.utc).date()
                     if not pedido.data_finalizacao:
                         pedido.data_finalizacao = datetime.now(timezone.utc).date()
-                    try:
-                        self.db.add(pedido)
-                        self.db.commit()
-                    except Exception:
-                        pass
+                    self.db.add(pedido)
+                    self._safe_commit(f"pedido #{pedido.id} já delivered")
                 return True
 
             if current_status == 'not_delivered':
                 logger.info(f"Envio {shipment_id} já está finalizado como 'not_delivered' (irreversível). Nenhuma alteração permitida.")
+                self.last_sync_info = {"updated": False, "already_final": True, "status": "not_delivered", "shipment_id": str(shipment_id)}
                 return True
 
             if current_status == target_macro and current_substatus == target_substatus:
                 logger.info(f"Envio {shipment_id} já se encontra no status '{target_macro}' com substatus '{target_substatus}'. Nenhuma alteração necessária.")
+                self.last_sync_info = {"updated": False, "already_synced": True, "status": target_macro, "substatus": target_substatus, "shipment_id": str(shipment_id)}
                 return True
 
             # 6. Resolução de service_id (MLB = 11 para Brasil)
@@ -1822,7 +1906,7 @@ class MeliService:
                 # Tratamento de status já atingido (idempotência amigável)
                 if not is_ok and resp.status_code in [400, 409]:
                     resp_txt_lower = str(resp.text).lower()
-                    if "already" in resp_txt_lower or "delivered" in resp_txt_lower or "final" in resp_txt_lower:
+                    if "already" in resp_txt_lower:
                         logger.info(f"Mercado Livre indicou que o envio {shipment_id} já se encontra no status '{status_val}'. Tratando como sucesso idempotente.")
                         is_ok = True
 
@@ -1851,6 +1935,10 @@ class MeliService:
                             "mensagem": pre_resp,
                             "registrado_em": datetime.now(timezone.utc).isoformat()
                         })
+                    if not pre_ok:
+                        logger.error(f"Falha na transição preliminar 'shipped' do envio {shipment_id}: {pre_resp}")
+                        self.last_sync_info = {"updated": False, "error": str(pre_resp), "shipment_id": str(shipment_id)}
+                        return False
 
             elif target_macro in ['delivered', 'not_delivered']:
                 if current_status not in ['shipped', target_macro]:
@@ -1873,6 +1961,10 @@ class MeliService:
                             "mensagem": pre_resp,
                             "registrado_em": datetime.now(timezone.utc).isoformat()
                         })
+                    if not pre_ok:
+                        logger.error(f"Falha na transição preliminar 'shipped' antes de '{target_macro}' no envio {shipment_id}: {pre_resp}")
+                        self.last_sync_info = {"updated": False, "error": str(pre_resp), "shipment_id": str(shipment_id)}
+                        return False
 
             # 10. Envia a notificação principal
             success, resp_data = await _send_notification(target_macro, target_substatus, default_comment)
@@ -1898,6 +1990,7 @@ class MeliService:
             # 12. Atualiza campos locais do Pedido se teve sucesso
             if success:
                 logger.info(f"Envio {shipment_id} atualizado com sucesso no Mercado Livre para '{target_macro}' (substatus: {target_substatus})!")
+                self.last_sync_info = {"updated": True, "status": target_macro, "substatus": target_substatus, "shipment_id": str(shipment_id)}
                 if pedido:
                     status_display = target_macro if not target_substatus else f"{target_macro} ({target_substatus})"
                     pedido.meli_status_envio = status_display
@@ -1923,15 +2016,16 @@ class MeliService:
                             pedido.data_finalizacao = now_dt.date()
                         if hasattr(models, 'PedidoSituacaoEnum') and hasattr(models.PedidoSituacaoEnum, 'entregue'):
                             pedido.situacao = models.PedidoSituacaoEnum.entregue
-                    try:
-                        self.db.add(pedido)
-                        self.db.commit()
-                        self.db.refresh(pedido)
-                    except Exception:
-                        pass
+                    self.db.add(pedido)
+                    if self._safe_commit(f"atualização do pedido #{pedido.id}"):
+                        try:
+                            self.db.refresh(pedido)
+                        except Exception:
+                            pass
                 return True
             else:
                 logger.error(f"Falha ao atualizar envio {shipment_id} para '{target_macro}' (substatus: {target_substatus}): {resp_data}")
+                self.last_sync_info = {"updated": False, "error": str(resp_data), "shipment_id": str(shipment_id)}
                 return False
 
         except Exception as e:
@@ -2010,12 +2104,16 @@ class MeliService:
             'DELIVERED': 40,
             'ENTREGUE': 40,
             'NOT_DELIVERED': 40,
+            'DELIVERY_FAILED': 40,
+            'FALHA NA ENTREGA': 40,
+            'DAMAGED': 40,
             'REFUSED_DELIVERY': 40,
             'RETURNED': 40,
             'RETURNING_TO_SENDER': 40,
             'RETURNED_TO_SENDER': 40,
             'OUT_FOR_DELIVERY': 35,
             'SAIU_PARA_ENTREGA': 35,
+            'SAIU PARA ENTREGA': 35,
             'SOON_DELIVER': 34,
             'AT_THE_DOOR': 33,
             'RECEIVER_ABSENT': 32,
@@ -2038,7 +2136,10 @@ class MeliService:
             'EMBALAGEM': 20,
         }
 
-        target_ml_status = target_status
+        self.last_sync_info = {}
+        manual_target_provided = bool(target_status and str(target_status).strip())
+        target_ml_status = str(target_status).strip() if manual_target_provided else None
+        matched_rule_column = None
 
         # 2. Avaliação de Regras Customizadas (MeliConfiguracao.regras_atualizacao_status) com hierarquia
         regras = getattr(self.config, 'regras_atualizacao_status', None) or []
@@ -2081,37 +2182,75 @@ class MeliService:
             if matched_rules:
                 matched_rules.sort(key=lambda x: x[0], reverse=True)
                 target_ml_status = matched_rules[0][1]
-                logger.info(f"Regra ML casou! Campo '{matched_rules[0][2]}' = '{matched_rules[0][3]}' -> Status ML Alvo: '{target_ml_status}' (prioridade {matched_rules[0][0]})")
+                matched_rule_column = matched_rules[0][2]
+                logger.info(f"Regra ML casou! Campo '{matched_rule_column}' = '{matched_rules[0][3]}' -> Status ML Alvo: '{target_ml_status}' (prioridade {matched_rules[0][0]})")
 
-        # 3. Mapeamento Padrão de Fallback e Elevação de Prioridade
-        default_status = None
-        sit_norm = normalize_str(situacao_para_str)
-        inteli_norm = normalize_str(status_intelipost_str)
-        
-        if sit_norm in ['finalizado', 'entregue', 'delivered', 'completed'] or inteli_norm in ['delivered', 'entregue']:
-            default_status = 'delivered'
-        elif sit_norm in ['saiu para entrega', 'saiu_para_entrega', 'out_for_delivery'] or inteli_norm in ['out_for_delivery', 'saiu para entrega', 'saiu_para_entrega']:
-            default_status = 'out_for_delivery'
-        elif sit_norm in ['despachado', 'em transito', 'shipped', 'a caminho'] or inteli_norm in ['shipped', 'in_transit', 'in transit', 'despachado', 'em transito']:
-            default_status = 'shipped'
+        # 3. Mapeamento Padrão de Fallback e Elevação de Prioridade (somente se não foi passado target_status manual)
+        if not manual_target_provided:
+            sit_norm = normalize_str(situacao_para_str)
+            inteli_norm = normalize_str(status_intelipost_str)
 
-        if default_status:
-            default_prio = STATUS_HIERARCHY_MELI.get(default_status.upper(), 10)
-            target_prio = STATUS_HIERARCHY_MELI.get(target_ml_status.upper() if target_ml_status else '', 0)
-            if not target_ml_status or default_prio > target_prio:
-                target_ml_status = default_status
-                logger.info(f"Mapeamento padrão ML aplicado: '{target_ml_status}' (situacao='{situacao_para_str}', status_intelipost='{status_intelipost_str}')")
+            sit_default = None
+            if sit_norm in ['finalizado', 'entregue', 'delivered', 'completed']:
+                sit_default = 'delivered'
+            elif sit_norm in ['saiu para entrega', 'saiu_para_entrega', 'out_for_delivery']:
+                sit_default = 'out_for_delivery'
+            elif sit_norm in ['despachado', 'em transito', 'shipped', 'a caminho']:
+                sit_default = 'shipped'
+
+            inteli_default = None
+            if inteli_norm in ['delivered', 'entregue']:
+                inteli_default = 'delivered'
+            elif inteli_norm in ['delivery_failed', 'not_delivered', 'falha na entrega', 'nao entregue']:
+                inteli_default = 'not_delivered'
+            elif inteli_norm in ['out_for_delivery', 'to_be_delivered', 'saiu para entrega', 'saiu_para_entrega']:
+                inteli_default = 'out_for_delivery'
+            elif inteli_norm in ['shipped', 'in_transit', 'in transit', 'despachado', 'em transito']:
+                inteli_default = 'shipped'
+
+            # Se regra customizada em status_intelipost já resolveu um substatus específico de transporte (ex: receiver_absent),
+            # não deixa situacao='Saiu para Entrega' (prio 35) rebaixar/sobrescrever esse substatus.
+            default_status = inteli_default
+            if sit_default:
+                sit_prio = STATUS_HIERARCHY_MELI.get(sit_default.upper(), 10)
+                inteli_prio = STATUS_HIERARCHY_MELI.get(inteli_default.upper(), 0) if inteli_default else 0
+                if not (matched_rule_column == 'status_intelipost' and sit_default == 'out_for_delivery'):
+                    if not default_status or sit_prio > inteli_prio:
+                        default_status = sit_default
+
+            if default_status:
+                default_prio = STATUS_HIERARCHY_MELI.get(default_status.upper(), 10)
+                target_prio = STATUS_HIERARCHY_MELI.get(target_ml_status.upper() if target_ml_status else '', 0)
+                if not target_ml_status or default_prio > target_prio:
+                    target_ml_status = default_status
+                    logger.info(f"Mapeamento padrão ML aplicado: '{target_ml_status}' (situacao='{situacao_para_str}', status_intelipost='{status_intelipost_str}')")
 
         if not target_ml_status:
             logger.debug(f"Nenhuma regra ou mapeamento padrão ML casou para o pedido ERP #{pedido.id}. Nenhuma atualização enviada ao Mercado Livre.")
             return False
 
-        # 4. Prevenção de regressão de status (se automático)
-        current_meli_status = getattr(pedido, 'meli_status_envio', None) or ''
-        curr_prio = STATUS_HIERARCHY_MELI.get(current_meli_status.split('(')[0].strip().upper(), 0)
-        target_prio = STATUS_HIERARCHY_MELI.get(target_ml_status.split('(')[0].strip().upper(), 0)
+        # 4. Prevenção de regressão de status (preservando substatus de meli_status_envio)
+        current_meli_status = (getattr(pedido, 'meli_status_envio', None) or '').strip()
+        curr_macro = current_meli_status.split('(')[0].strip().lower()
+        curr_sub = None
+        if '(' in current_meli_status and ')' in current_meli_status:
+            curr_sub = current_meli_status.split('(', 1)[1].split(')', 1)[0].strip().lower()
 
-        if not is_manual and curr_prio >= target_prio and curr_prio >= 30:
+        curr_key = (curr_sub or curr_macro).upper()
+        curr_prio = STATUS_HIERARCHY_MELI.get(curr_key, STATUS_HIERARCHY_MELI.get(curr_macro.upper(), 0))
+        target_norm_key = target_ml_status.split('(')[0].strip().lower()
+        target_cfg = MELI_V2_STATUS_MAP.get(target_norm_key)
+        target_macro = target_cfg["status"] if target_cfg else target_norm_key
+        target_sub = target_cfg["substatus"] if target_cfg else None
+        target_prio = STATUS_HIERARCHY_MELI.get(target_norm_key.upper(), 0)
+
+        # Bloqueia apenas se: já está em estado final (40), ou mesmo macro+substatus exato, ou regressão para macro anterior (<30 quando já >=30)
+        is_exact_same = bool(curr_macro and curr_macro == target_macro and (curr_sub or None) == (target_sub or None))
+        is_final_or_macro_regression = (curr_prio >= 40 and curr_prio >= target_prio) or (
+            curr_prio >= 30 and target_prio < 30
+        ) or (is_exact_same and curr_prio >= 30)
+
+        if not is_manual and is_final_or_macro_regression:
             logger.info(f"Pedido ERP #{pedido.id} já está em status ML '{current_meli_status}' (nível {curr_prio}), igual ou superior ao alvo '{target_ml_status}' (nível {target_prio}). Nenhuma ação necessária.")
             return True
 
@@ -2147,9 +2286,9 @@ class MeliService:
     async def send_meli_tracking_link(self, pedido, tracking_url: str = None, force: bool = False) -> Dict[str, Any]:
         """
         Envia o link / código de rastreamento do pedido para o Mercado Livre:
-        1. Atualiza o objeto de shipment (PUT /shipments/{shipment_id}) com tracking_url, speed_tracking_url e tracking_number.
-        2. Transmite mensagem pós-venda com o link de rastreio diretamente ao chat da venda (/messages/packs/{pack_id} ou /messages/orders/{order_id}).
-        3. Grava localmente o código de rastreio no pedido e marca rastreio_enviado = True.
+        1. Em envios ME1 ainda não finalizados, atualiza via POST /v2/shipments/{shipment_id}/seller_notifications.
+        2. Transmite mensagem pós-venda com o link de rastreio via /messages/packs/{pack_id_ou_order_id}/sellers/{seller_id}?tag=post_sale.
+        3. Só marca rastreio_enviado = True se houver transmissão efetiva (ou se modalidade for gerenciada pelo ML sem falha).
         """
         if getattr(pedido, 'rastreio_enviado', False) and not force:
             logger.info(f"Pedido #{pedido.id_sequencial or pedido.id} já possui rastreio_enviado=True. Ignorando envio para Mercado Livre.")
@@ -2164,7 +2303,7 @@ class MeliService:
             logger.warning(f"Pedido #{pedido.id_sequencial or pedido.id} não possui IDs do Mercado Livre configurados.")
             return {"status": "skipped", "message": "Pedido não possui identificador do Mercado Livre."}
 
-        # Resolução do link e código de rastreio
+        # Resolução segura de URL e Código de rastreio (sem enviar 'None' nem trocar código pela URL)
         raw_val = str(tracking_url or "").strip()
         if not raw_val and self.config and getattr(self.config, 'campo_link_rastreio', None):
             val_cfg = getattr(pedido, self.config.campo_link_rastreio, None)
@@ -2172,11 +2311,11 @@ class MeliService:
                 raw_val = str(val_cfg).strip()
 
         if not raw_val:
-            raw_val = (
+            raw_val = str(
                 getattr(pedido, 'intelipost_tracking_url', None) or
                 getattr(pedido, 'intelipost_tracking_code', None) or
                 ""
-            )
+            ).strip()
 
         if not raw_val and getattr(pedido, 'meli_tracking_number', None):
             cand = str(pedido.meli_tracking_number).strip()
@@ -2187,15 +2326,37 @@ class MeliService:
             return {"status": "error", "message": "Nenhum link ou código de rastreio fornecido para envio ao Mercado Livre."}
 
         is_url = raw_val.startswith("http://") or raw_val.startswith("https://")
-        final_tracking_url = raw_val if is_url else getattr(pedido, 'intelipost_tracking_url', raw_val)
-        # O campo 'Código de Rastreio' (tracking_number no ML) agora recebe o link de rastreio diretamente,
-        # em vez de enviar 'ERP (número do pedido)'
-        final_tracking_number = final_tracking_url or raw_val
+        fallback_url = getattr(pedido, 'intelipost_tracking_url', None)
+        if fallback_url and not (str(fallback_url).startswith("http://") or str(fallback_url).startswith("https://")):
+            fallback_url = None
+
+        final_tracking_url = raw_val if is_url else (str(fallback_url).strip() if fallback_url else None)
+
+        code_candidates = [
+            getattr(pedido, 'intelipost_tracking_code', None),
+            getattr(pedido, 'meli_tracking_number', None),
+            None if is_url else raw_val,
+        ]
+        final_tracking_code = None
+        for cand in code_candidates:
+            if cand:
+                c_str = str(cand).strip()
+                if c_str and not c_str.upper().startswith("ERP-") and not c_str.startswith(("http://", "https://")):
+                    final_tracking_code = c_str
+                    break
+
+        final_tracking_number = final_tracking_code or final_tracking_url
 
         logger.info(f"Enviando dados de rastreio para Mercado Livre ({ml_order_ids}): URL='{final_tracking_url}', Código='{final_tracking_number}'")
 
         client = None
-        results = {}
+        results: Dict[str, Any] = {}
+        processed_shipments = set()
+        processed_conversations = set()
+        any_api_success = False
+        all_shipments_me2_or_final = True
+        saw_me1_shipment = False
+
         try:
             client = await self.get_client()
             seller_id = self.credentials.user_id_ml if self.credentials else None
@@ -2207,12 +2368,12 @@ class MeliService:
             for order_id_ml in ml_order_ids:
                 resolved = await self._resolve_all_ml_ids(client, order_id_ml)
                 shipment_id = resolved.get("shipment_id") or getattr(pedido, 'meli_shipment_id', None)
-                resolved_order_id = resolved.get("order_id") or order_id_ml
+                resolved_order_id = resolved.get("order_id") or (order_id_ml if str(order_id_ml) != str(shipment_id) else None)
                 pack_id = resolved.get("pack_id") or getattr(pedido, 'meli_pack_id', None)
 
-                # 1. Atualização no Recurso de Envio via API V2 (ME1) e Fallback PUT (/shipments/{shipment_id})
-                if shipment_id:
-                    # 1.1 Tenta envio via API oficial V2 seller_notifications se for ME1
+                # 1. Atualização no Recurso de Envio via API V2 (somente ME1 não finalizado e com URL válida)
+                if shipment_id and str(shipment_id) not in processed_shipments:
+                    processed_shipments.add(str(shipment_id))
                     try:
                         ship_info_resp = await client.get(f"{self.base_url}/shipments/{shipment_id}")
                         if ship_info_resp.status_code == 200:
@@ -2222,119 +2383,150 @@ class MeliService:
                             s_status = ship_data_info.get('status') or 'shipped'
                             s_substatus = ship_data_info.get('substatus')
                             s_svc_id = MELI_SERVICE_ID_MAP.get(str(s_site).upper(), 11)
+                            if not resolved_order_id and ship_data_info.get('order_id'):
+                                resolved_order_id = str(ship_data_info.get('order_id'))
 
                             if s_mode == 'me1':
-                                url_v2_notif = f"{self.base_url}/v2/shipments/{shipment_id}/seller_notifications"
-                                now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-                                v2_payload = {
-                                    "payload": {
-                                        "service_id": int(s_svc_id),
-                                        "comment": "Rastreamento atualizado via ERP",
-                                        "date": now_iso
-                                    },
-                                    "status": s_status if s_status in ['shipped', 'delivered', 'not_delivered'] else 'shipped',
-                                    "substatus": s_substatus if s_status == 'shipped' else None,
-                                    "tracking_number": str(final_tracking_number),
-                                    "tracking_url": str(final_tracking_url)
-                                }
-                                v2_resp = await client.post(url_v2_notif, json=v2_payload)
-                                logger.info(f"POST {url_v2_notif} (tracking update) -> {v2_resp.status_code}: {v2_resp.text}")
-                                if v2_resp.status_code in [200, 201]:
-                                    results["v2_seller_notification"] = v2_resp.json()
+                                saw_me1_shipment = True
+                                all_shipments_me2_or_final = False
+                                if s_status in ['delivered', 'not_delivered']:
+                                    logger.info(f"Envio {shipment_id} já está em '{s_status}'. Ignorando seller_notifications de rastreio.")
+                                    results["v2_seller_notification"] = {"skipped": f"already_{s_status}"}
+                                    all_shipments_me2_or_final = True
+                                elif final_tracking_number and final_tracking_url:
+                                    url_v2_notif = f"{self.base_url}/v2/shipments/{shipment_id}/seller_notifications"
+                                    now_iso = (datetime.now(timezone.utc) - timedelta(seconds=15)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                                    v2_payload = {
+                                        "payload": {
+                                            "service_id": int(s_svc_id),
+                                            "comment": "Rastreamento atualizado via ERP",
+                                            "date": now_iso
+                                        },
+                                        "status": s_status if s_status in ['shipped', 'delivered', 'not_delivered'] else 'shipped',
+                                        "substatus": s_substatus if s_status == 'shipped' else None,
+                                        "tracking_number": str(final_tracking_number),
+                                        "tracking_url": str(final_tracking_url)
+                                    }
+                                    v2_resp = await client.post(url_v2_notif, json=v2_payload)
+                                    logger.info(f"POST {url_v2_notif} (tracking update) -> {v2_resp.status_code}: {v2_resp.text}")
+                                    if v2_resp.status_code in [200, 201]:
+                                        any_api_success = True
+                                        try:
+                                            results["v2_seller_notification"] = v2_resp.json()
+                                        except Exception:
+                                            results["v2_seller_notification"] = {"status_code": v2_resp.status_code}
+                                    else:
+                                        results["v2_seller_notification_error"] = {"status_code": v2_resp.status_code, "text": v2_resp.text}
+                            else:
+                                logger.info(f"Envio {shipment_id} é modalidade '{s_mode or 'desconhecida'}' (gerenciada pelo ML). Ignorando PUT /shipments legado.")
+                                results["shipment_mode"] = s_mode or "unknown"
                     except Exception as v2_err:
-                        logger.debug(f"Aviso tentativa seller_notifications para rastreio: {v2_err}")
+                        logger.warning(f"Erro ao enviar rastreio via seller_notifications para envio {shipment_id}: {v2_err}")
+                        results["v2_seller_notification_error"] = str(v2_err)
+                        all_shipments_me2_or_final = False
 
-                    # 1.2 Fallback/complementar PUT no endpoint de shipment
-                    url_ship = f"{self.base_url}/shipments/{shipment_id}"
-                    put_payloads = [
-                        {"tracking_number": str(final_tracking_number), "tracking_url": str(final_tracking_url), "speed_tracking_url": str(final_tracking_url)},
-                        {"tracking_number": str(final_tracking_number)},
-                        {"tracking_url": str(final_tracking_url)}
-                    ]
-                    for p in put_payloads:
-                        try:
-                            put_resp = await client.put(url_ship, json=p)
-                            logger.info(f"Tentativa PUT {url_ship} -> {put_resp.status_code}: {put_resp.text}")
-                            if put_resp.status_code in [200, 201]:
-                                results["shipment_update"] = put_resp.json()
-                                break
-                        except Exception as put_e:
-                            logger.debug(f"Erro tentativa PUT shipment: {put_e}")
-
-                # 2. Envio de Mensagem Pós-Venda ao Comprador com o Link
-                if resolved_order_id and seller_id:
+                # 2. Envio de Mensagem Pós-Venda ao Comprador via /messages/packs/{pack_or_order_id}/sellers/{seller_id}
+                target_pack_or_order = pack_id or resolved_order_id
+                if resolved_order_id and seller_id and target_pack_or_order and str(target_pack_or_order) not in processed_conversations:
+                    processed_conversations.add(str(target_pack_or_order))
                     try:
                         buyer_id = None
                         ord_resp = await client.get(f"{self.base_url}/orders/{resolved_order_id}")
                         if ord_resp.status_code == 200:
                             ord_data = ord_resp.json()
                             buyer_id = ord_data.get('buyer', {}).get('id')
+                            if not pack_id and ord_data.get('pack_id'):
+                                pack_id = str(ord_data.get('pack_id'))
+                                target_pack_or_order = pack_id
 
-                        if buyer_id:
+                        if buyer_id and final_tracking_url:
                             msg_text = f"Olá! Segue o link para acompanhar a entrega do seu pedido: {final_tracking_url}"
-                            if pack_id:
-                                url_msg = f"{self.base_url}/messages/packs/{pack_id}/sellers/{seller_id}?tag=post_sale"
-                            else:
-                                url_msg = f"{self.base_url}/messages/orders/{resolved_order_id}?tag=post_sale"
-
+                            url_msg = f"{self.base_url}/messages/packs/{target_pack_or_order}/sellers/{seller_id}?tag=post_sale"
                             payload_msg = {
                                 "from": {"user_id": int(seller_id)},
-                                "to": [{"user_id": int(buyer_id), "resource": "orders", "resource_id": str(resolved_order_id)}],
+                                "to": {"user_id": int(buyer_id)},
                                 "text": msg_text
                             }
                             resp_msg = await client.post(url_msg, json=payload_msg)
                             logger.info(f"POST {url_msg} -> {resp_msg.status_code}: {resp_msg.text}")
-                            if resp_msg.status_code not in [200, 201]:
-                                # Formato alternativo
-                                payload_simple = {
-                                    "from": {"user_id": int(seller_id)},
-                                    "to": {"user_id": int(buyer_id)},
-                                    "text": msg_text
-                                }
-                                resp_msg2 = await client.post(url_msg, json=payload_simple)
-                                logger.info(f"POST fallback {url_msg} -> {resp_msg2.status_code}: {resp_msg2.text}")
-                                results["message_result"] = resp_msg2.text
+                            if resp_msg.status_code in [200, 201]:
+                                any_api_success = True
+                                try:
+                                    results["message_result"] = resp_msg.json()
+                                except Exception:
+                                    results["message_result"] = {"status_code": resp_msg.status_code}
+                            elif resp_msg.status_code == 403 and "blocked_by_time" in str(resp_msg.text):
+                                logger.info(f"Mensageria pós-venda encerrada por prazo (blocked_by_time) para pack {target_pack_or_order}.")
+                                results["message_skipped"] = "blocked_by_time"
                             else:
-                                results["message_result"] = resp_msg.json()
+                                results["message_error"] = {"status_code": resp_msg.status_code, "text": resp_msg.text}
                     except Exception as msg_err:
                         logger.warning(f"Erro ao enviar mensagem pós-venda no ML: {msg_err}")
+                        results["message_error"] = str(msg_err)
 
-            # 3. Atualiza dados locais do pedido e histórico
-            if final_tracking_number:
-                pedido.meli_tracking_number = str(final_tracking_number)
-            if not pedido.data_despacho:
-                pedido.data_despacho = datetime.now(timezone.utc).date()
-            pedido.rastreio_enviado = True
-
-            # 4. Registra no histórico de eventos do Mercado Livre no Pedido
             shipment_ref = getattr(pedido, 'meli_shipment_id', None) or (ml_order_ids[0] if ml_order_ids else "")
-            self._add_meli_history_entry(pedido, {
-                "status": getattr(pedido, 'meli_status_envio', 'shipped'),
-                "substatus": None,
-                "nome_referencia": "Envio de Rastreio",
-                "comentario": f"Link e código de rastreamento registrados no Mercado Livre (URL: {final_tracking_url}, Código: {final_tracking_number})",
-                "data_evento": datetime.now(timezone.utc).isoformat(),
-                "tracking_number": str(final_tracking_number),
-                "tracking_url": str(final_tracking_url),
-                "service_id": 11,
-                "shipment_id": str(shipment_ref),
-                "origem": "envio_erp",
-                "sucesso": True,
-                "mensagem": "Link de rastreio transmitido ao Mercado Livre e mensageria ao comprador",
-                "registrado_em": datetime.now(timezone.utc).isoformat()
-            })
 
-            try:
-                self.db.commit()
-                self.db.refresh(pedido)
-            except Exception:
-                pass
+            # Só marca rastreio_enviado=True se houve transmissão real com sucesso (ou modalidade ML-gerenciada sem erro em ME1)
+            effective_success = any_api_success or (not saw_me1_shipment and all_shipments_me2_or_final and "message_error" not in results and "v2_seller_notification_error" not in results)
 
-            return {
-                "status": "success",
-                "message": "Link de rastreio enviado com sucesso para o Mercado Livre!",
-                "details": results
-            }
+            if effective_success:
+                if final_tracking_code:
+                    pedido.meli_tracking_number = str(final_tracking_code)
+                elif final_tracking_number and not getattr(pedido, 'meli_tracking_number', None):
+                    pedido.meli_tracking_number = str(final_tracking_number)
+                if not pedido.data_despacho:
+                    pedido.data_despacho = datetime.now(timezone.utc).date()
+                pedido.rastreio_enviado = True
+
+                self._add_meli_history_entry(pedido, {
+                    "status": getattr(pedido, 'meli_status_envio', 'shipped'),
+                    "substatus": None,
+                    "nome_referencia": "Envio de Rastreio",
+                    "comentario": f"Link e código de rastreamento registrados no Mercado Livre (URL: {final_tracking_url}, Código: {final_tracking_number})",
+                    "data_evento": datetime.now(timezone.utc).isoformat(),
+                    "tracking_number": str(final_tracking_number),
+                    "tracking_url": str(final_tracking_url or ""),
+                    "service_id": 11,
+                    "shipment_id": str(shipment_ref),
+                    "origem": "envio_erp",
+                    "sucesso": True,
+                    "mensagem": "Link de rastreio transmitido ao Mercado Livre" if any_api_success else "Envio gerenciado pelo Mercado Livre",
+                    "registrado_em": datetime.now(timezone.utc).isoformat()
+                })
+
+                self.db.add(pedido)
+                if self._safe_commit(f"rastreio enviado no pedido #{pedido.id}"):
+                    try:
+                        self.db.refresh(pedido)
+                    except Exception:
+                        pass
+
+                return {
+                    "status": "success",
+                    "message": "Link de rastreio enviado com sucesso para o Mercado Livre!",
+                    "details": results
+                }
+            else:
+                self._add_meli_history_entry(pedido, {
+                    "status": getattr(pedido, 'meli_status_envio', 'error'),
+                    "substatus": None,
+                    "nome_referencia": "Falha Envio Rastreio",
+                    "comentario": "Não foi possível transmitir o rastreio ao Mercado Livre",
+                    "data_evento": datetime.now(timezone.utc).isoformat(),
+                    "tracking_number": str(final_tracking_number or ""),
+                    "tracking_url": str(final_tracking_url or ""),
+                    "service_id": 11,
+                    "shipment_id": str(shipment_ref),
+                    "origem": "envio_erp",
+                    "sucesso": False,
+                    "mensagem": results,
+                    "registrado_em": datetime.now(timezone.utc).isoformat()
+                })
+                return {
+                    "status": "error",
+                    "message": "Falha ao transmitir rastreio ao Mercado Livre.",
+                    "details": results
+                }
 
         except Exception as e:
             logger.exception(f"Erro ao enviar link de rastreio para o Mercado Livre: {e}")

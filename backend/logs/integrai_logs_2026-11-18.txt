@@ -1,0 +1,2 @@
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2501942460640'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2501942460640'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.

@@ -1,7 +1,9 @@
 import json
 import asyncio
 import hashlib
+import logging
 import time
+import unicodedata
 import anyio
 import threading
 from collections import OrderedDict
@@ -20,6 +22,8 @@ from app.core.service.intelipost_service import IntelipostService
 from app.crud import crud_user
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import IntelipostErrorCode, LogStatus
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -140,8 +144,66 @@ _SHOPEE_SYNC_SEMAPHORE = asyncio.Semaphore(2)
 # Controle de serialização por pedido e estado sincronizado
 _ORDER_SYNC_LOCKS: Dict[Tuple[str, int], asyncio.Lock] = {}
 _ORDER_LOCK_DICT_LOCK = asyncio.Lock()
-_LAST_SYNCED_STATE: Dict[Tuple[str, int], Tuple[str, str, str]] = {}
+_LAST_SYNCED_STATE: Dict[Tuple[str, int], Tuple[str, str, str, str, bool]] = {}
 _ACTIVE_SYNC_ORDERS = set()  # Mantido para retrocompatibilidade
+
+
+def _normalize_intelipost_text(val: Any) -> str:
+    """Normaliza estado Intelipost em maiúsculas sem acentos e com espaços colapsados."""
+    if not val:
+        return ""
+    raw = str(val).strip().upper()
+    no_accents = "".join(c for c in unicodedata.normalize("NFD", raw) if unicodedata.category(c) != "Mn")
+    return " ".join(no_accents.split())
+
+
+def _classify_intelipost_state(state_val: Any) -> Optional[str]:
+    """
+    Classifica com precisão os estados oficiais da Intelipost sem falsos positivos por substring
+    (ex: 'TO_BE_DELIVERED' e 'NOT_DELIVERED' nunca podem casar como 'DELIVERED').
+    """
+    norm = _normalize_intelipost_text(state_val)
+    if not norm:
+        return None
+
+    norm_underscore = norm.replace(" ", "_")
+
+    # 1. Saída para entrega (verificar ANTES de delivered)
+    if norm_underscore in {"TO_BE_DELIVERED", "OUT_FOR_DELIVERY", "SAIU_PARA_ENTREGA"} or any(
+        tok in norm_underscore for tok in ("TO_BE_DELIVERED", "OUT_FOR_DELIVERY", "SAIU_PARA_ENTREGA")
+    ):
+        return "out_for_delivery"
+
+    # 2. Averiguar falha / tentativa falha não terminal
+    if norm_underscore in {"CLARIFY_DELIVERY_FAIL", "AVERIGUAR_FALHA_NA_ENTREGA"} or "CLARIFY_DELIVERY_FAIL" in norm_underscore or "AVERIGUAR" in norm_underscore:
+        return "clarify_delivery_fail"
+
+    # 3. Falha definitiva / Não entregue (verificar ANTES de delivered)
+    if norm_underscore in {"DELIVERY_FAILED", "NOT_DELIVERED", "FALHA_NA_ENTREGA", "NAO_ENTREGUE"} or any(
+        tok in norm_underscore for tok in ("DELIVERY_FAILED", "NOT_DELIVERED", "FALHA_NA_ENTREGA", "NAO_ENTREGUE")
+    ):
+        return "delivery_failed"
+
+    # 4. Cancelamento
+    if norm_underscore in {"CANCELLED", "CANCELED", "CANCELADO"}:
+        return "cancelled"
+
+    # 5. Entregue (somente match exato ou token isolado sem prefixo negativo/futuro)
+    tokens = set(norm_underscore.split("_"))
+    if norm_underscore in {"DELIVERED", "ENTREGUE", "ENTREGA_REALIZADA"} or (
+        ("DELIVERED" in tokens or "ENTREGUE" in tokens)
+        and not ({"TO", "BE", "NOT", "NAO", "FAIL", "FAILED"} & tokens)
+    ):
+        return "delivered"
+
+    # 6. Em trânsito / Despachado
+    if norm_underscore in {"SHIPPED", "IN_TRANSIT", "EM_TRANSITO", "TRANSITO", "DESPACHADO", "COLETADO"} or any(
+        tok in norm_underscore for tok in ("IN_TRANSIT", "EM_TRANSITO", "SHIPPED", "DESPACHADO")
+    ):
+        return "shipped"
+
+    return None
+
 
 async def _get_order_sync_lock(platform: str, pedido_id: int) -> asyncio.Lock:
     key = (platform, pedido_id)
@@ -164,29 +226,41 @@ async def _sync_meli_order_background(pedido_id: int, id_empresa: int, tracking_
                 if not pedido:
                     return
 
+                situacao_val = pedido.situacao.value if hasattr(pedido.situacao, "value") else str(pedido.situacao or "")
                 current_state = (
-                    str(pedido.situacao or "").strip(),
+                    situacao_val.strip(),
                     str(pedido.status_intelipost or "").strip(),
                     str(pedido.intelipost_tracking_code or "").strip(),
-                    str(pedido.intelipost_tracking_url or "").strip()
+                    str(pedido.intelipost_tracking_url or "").strip(),
+                    bool(getattr(pedido, "rastreio_enviado", False)),
                 )
                 state_key = ("meli", pedido_id)
                 last_state = _LAST_SYNCED_STATE.get(state_key)
 
                 # Só ignora se for EXATAMENTE IDÊNTICO ao que já foi sincronizado com sucesso
                 if last_state == current_state:
-                    print(f"[INTELIPOST BG] Pedido #{pedido_id} já sincronizado com ML exatamente com este estado {current_state}. Ignorando duplicata.")
+                    logger.info(f"[INTELIPOST BG] Pedido #{pedido_id} já sincronizado com ML exatamente com este estado {current_state}. Ignorando duplicata.")
                     return
 
                 meli_svc = MeliService(db_bg, id_empresa)
                 sync_ok = await meli_svc.update_meli_order_status(pedido)
+                track_ok = True
                 if tracking_url and not getattr(pedido, 'rastreio_enviado', False):
-                    await meli_svc.send_meli_tracking_link(pedido, tracking_url)
+                    track_res = await meli_svc.send_meli_tracking_link(pedido, tracking_url)
+                    if isinstance(track_res, dict) and track_res.get("status") == "error":
+                        track_ok = False
 
-                if sync_ok is not False:
-                    _LAST_SYNCED_STATE[state_key] = current_state
+                if sync_ok is not False and track_ok:
+                    updated_sit = pedido.situacao.value if hasattr(pedido.situacao, "value") else str(pedido.situacao or "")
+                    _LAST_SYNCED_STATE[state_key] = (
+                        updated_sit.strip(),
+                        str(pedido.status_intelipost or "").strip(),
+                        str(pedido.intelipost_tracking_code or "").strip(),
+                        str(pedido.intelipost_tracking_url or "").strip(),
+                        bool(getattr(pedido, "rastreio_enviado", False)),
+                    )
             except Exception as e:
-                print(f"[INTELIPOST BG] Erro ao sincronizar status ML em background para pedido #{pedido_id}: {e}")
+                logger.error(f"[INTELIPOST BG] Erro ao sincronizar status ML em background para pedido #{pedido_id}: {e}")
             finally:
                 db_bg.close()
 
@@ -503,6 +577,7 @@ def _processar_webhook_intelipost(
     )
 
     status_antigo = pedido.status_intelipost
+    situacao_antiga = getattr(pedido, "situacao", None)
     novo_status = str(status_encontrado) if status_encontrado else None
     status_mudou = bool(novo_status and novo_status != status_antigo)
 
@@ -562,27 +637,38 @@ def _processar_webhook_intelipost(
     if invoice_number and not pedido.numero_nf:
         pedido.numero_nf = str(invoice_number)
 
-    # Atualização de datas no Pedido (Despacho / Finalização)
-    state_str = str(
-        history.get("shipment_order_volume_state") or 
-        micro_state.get("shipment_volume_state") or 
-        status_encontrado or ""
-    ).upper()
+    # Atualização de datas e situação no Pedido (Despacho / Saiu para Entrega / Finalização)
+    state_candidates = [
+        history.get("shipment_order_volume_state"),
+        micro_state.get("shipment_volume_state"),
+        status_encontrado,
+    ]
+    classified_state = None
+    for cand in state_candidates:
+        if cand:
+            classified_state = _classify_intelipost_state(cand)
+            if classified_state:
+                break
 
     ref_date = event_date_dt.date() if event_date_dt else datetime.now().date()
 
-    if any(s in state_str for s in ["DELIVERED", "ENTREGUE"]):
+    if classified_state == "delivered":
         if not pedido.data_finalizacao:
             pedido.data_finalizacao = ref_date
         if not pedido.data_entrega:
             pedido.data_entrega = ref_date
         if hasattr(models, 'PedidoSituacaoEnum') and hasattr(models.PedidoSituacaoEnum, 'entregue'):
             pedido.situacao = models.PedidoSituacaoEnum.entregue
-    elif any(s in state_str for s in ["OUT_FOR_DELIVERY", "SAIU_PARA_ENTREGA", "SAIU PARA ENTREGA"]):
-        if pedido.situacao != getattr(models.PedidoSituacaoEnum, 'entregue', None):
+    elif classified_state == "out_for_delivery":
+        if not pedido.data_despacho:
+            pedido.data_despacho = ref_date
+        if pedido.situacao not in [
+            getattr(models.PedidoSituacaoEnum, 'entregue', None),
+            getattr(models.PedidoSituacaoEnum, 'cancelado', None),
+        ]:
             if hasattr(models, 'PedidoSituacaoEnum') and hasattr(models.PedidoSituacaoEnum, 'saiu_para_entrega'):
                 pedido.situacao = models.PedidoSituacaoEnum.saiu_para_entrega
-    elif any(s in state_str for s in ["SHIPPED", "IN_TRANSIT", "TRANSITO", "DESPACHADO", "EM_TRANSITO"]):
+    elif classified_state == "shipped":
         if not pedido.data_despacho:
             pedido.data_despacho = ref_date
         if hasattr(models, 'PedidoSituacaoEnum') and pedido.situacao in [
@@ -625,7 +711,7 @@ def _processar_webhook_intelipost(
     meli_tracking_to_send = None
     shopee_tracking_to_send = None
 
-    if (tracking_url or tracking_code) and not getattr(pedido, 'rastreio_enviado', False):
+    if (tracking_url or tracking_code or getattr(pedido, 'intelipost_tracking_url', None)) and not getattr(pedido, 'rastreio_enviado', False):
         if is_ml_order:
             meli_cfg = db.query(models.MeliConfiguracao.campo_link_rastreio).filter(
                 models.MeliConfiguracao.id_empresa == empresa_id
@@ -634,6 +720,8 @@ def _processar_webhook_intelipost(
                 val_to_send = getattr(pedido, meli_cfg[0], None)
                 if val_to_send:
                     meli_tracking_to_send = str(val_to_send).strip()
+            elif getattr(pedido, 'intelipost_tracking_url', None):
+                meli_tracking_to_send = str(pedido.intelipost_tracking_url).strip()
 
         if is_shopee_order:
             shopee_cfg = db.query(models.ShopeeConfiguracao.campo_link_rastreio).filter(
@@ -644,8 +732,9 @@ def _processar_webhook_intelipost(
                 if val_to_send:
                     shopee_tracking_to_send = str(val_to_send).strip()
 
-    # Só dispara rotinas de sincronização se houve mudança de status, de tracking ou link a ser transmitido
-    should_sync = status_mudou or tracking_mudou or bool(meli_tracking_to_send or shopee_tracking_to_send)
+    situacao_mudou = bool(getattr(pedido, "situacao", None) != situacao_antiga)
+    # Só dispara rotinas de sincronização se houve mudança de status/situação, de tracking ou link a ser transmitido
+    should_sync = status_mudou or situacao_mudou or tracking_mudou or bool(meli_tracking_to_send or shopee_tracking_to_send)
 
     if should_sync:
         if is_ml_order:
@@ -729,7 +818,7 @@ def sincronizar_entregas_pendentes_intelipost(
     ainda não foi atualizada para 'Entregue', e atualiza a situação do pedido e datas de entrega/finalização.
     Dispara também a sincronização em segundo plano para Mercado Livre e Shopee caso aplicável.
     """
-    pedidos = db.query(models.Pedido).filter(
+    candidatos = db.query(models.Pedido).filter(
         models.Pedido.id_empresa == current_user.id_empresa,
         or_(
             models.Pedido.status_intelipost.ilike("%entregue%"),
@@ -738,6 +827,7 @@ def sincronizar_entregas_pendentes_intelipost(
         models.Pedido.situacao != models.PedidoSituacaoEnum.entregue,
         models.Pedido.situacao != models.PedidoSituacaoEnum.cancelado
     ).all()
+    pedidos = [ped for ped in candidatos if _classify_intelipost_state(ped.status_intelipost) == "delivered"]
 
     hoje = datetime.now().date()
     atualizados = []

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, aliased, joinedload, selectinload, defer
 from sqlalchemy import or_, and_, String, cast, func, distinct, text, asc, desc, inspect, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.types import Text, Enum, Date, DateTime, Integer, BigInteger, Numeric, Boolean, Float
-from typing import List, Any, Dict
+from typing import List, Any, Dict, Optional
 from datetime import datetime, date, timedelta, timezone
 from decimal import Decimal
 from reportlab.pdfgen import canvas
@@ -2996,6 +2996,18 @@ def create_item(
 
     return registry["schema"].from_orm(item)
 
+def _is_ml_pedido(pedido) -> bool:
+    """Identifica se um pedido pertence ao Mercado Livre pelos campos dedicados ou observacao/origem."""
+    return bool(
+        getattr(pedido, 'meli_order_id', None) or
+        getattr(pedido, 'meli_pack_id', None) or
+        getattr(pedido, 'meli_shipment_id', None) or
+        "mercado livre" in (getattr(pedido, 'origem_venda', None) or "").lower() or
+        "pedido ml:" in (getattr(pedido, 'observacao', None) or "").lower() or
+        "id ml:" in (getattr(pedido, 'observacao', None) or "").lower()
+    )
+
+
 # Helper seguro para rodar corotina assíncrona em endpoint síncrono
 def _exec_async_generic(coro, context_info=None):
     try:
@@ -3021,6 +3033,57 @@ def _exec_async_generic(coro, context_info=None):
             exc=exc,
             context=ctx
         )
+        return None
+
+
+def _handle_manual_meli_status_update(
+    db: Session,
+    id_empresa: int,
+    pedido,
+    old_meli_status: Optional[str],
+    new_meli_status: Optional[str],
+) -> bool:
+    """
+    Valida e transmite alteração manual de `meli_status_envio` para o Mercado Livre,
+    levantando HTTP 400 em caso de recusa (espelhando o comportamento da Shopee).
+    """
+    if not _is_ml_pedido(pedido) or new_meli_status is None:
+        return False
+
+    old_clean = str(old_meli_status or "").strip().lower()
+    new_clean = str(new_meli_status or "").strip().lower()
+    if not new_clean or old_clean == new_clean:
+        return False
+
+    target_norm = new_clean.split("(")[0].strip()
+    if "(" in new_clean and ")" in new_clean:
+        sub_part = new_clean.split("(", 1)[1].split(")", 1)[0].strip()
+        if sub_part:
+            target_norm = sub_part
+
+    try:
+        from app.core.service.meli_service import MeliService
+        meli_svc = MeliService(db, id_empresa)
+        ok = _exec_async_generic(
+            meli_svc.update_meli_order_status(pedido, target_status=target_norm, is_manual=True),
+            {"empresa_id": id_empresa, "record_id": getattr(pedido, "id", None)},
+        )
+        if ok is not True:
+            sync_info = getattr(meli_svc, "last_sync_info", {}) or {}
+            msg_err = sync_info.get("error") or sync_info.get("message") or "Erro ao sincronizar novo status com o Mercado Livre."
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Mercado Livre: {msg_err}",
+            )
+        return True
+    except HTTPException:
+        raise
+    except Exception as meli_err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Falha de comunicação com o Mercado Livre: {str(meli_err)}",
+        )
+
 
 # --- Endpoint de Atualização em Lote (PUT) ---
 @router.put("/generic/{model_name}/batch-update")
@@ -3035,6 +3098,7 @@ def batch_update_items(
     registry = get_registry_entry(model_name)
     if not registry:
         raise HTTPException(status_code=404, detail="Model not found")
+    verify_model_access(model_name, "update", current_user)
 
     # Resolução de IDs de tabelas relacionadas para id_sequencial
     resolve_related_ids(db, registry["model"], item_data, current_user.id_empresa)
@@ -3058,6 +3122,34 @@ def batch_update_items(
     
     if not items:
         raise HTTPException(status_code=404, detail="Nenhum item encontrado para os IDs fornecidos.")
+
+    meli_rule_cols = set()
+    meli_campo_rastreio = None
+    old_meli_tracking_by_id = {}
+    if model_name == "pedidos":
+        try:
+            meli_cfg = db.query(models.MeliConfiguracao).filter(
+                models.MeliConfiguracao.id_empresa == current_user.id_empresa
+            ).first()
+            if meli_cfg:
+                if meli_cfg.campo_link_rastreio:
+                    meli_campo_rastreio = meli_cfg.campo_link_rastreio
+                    for it in items:
+                        old_meli_tracking_by_id[getattr(it, "id", None)] = getattr(it, meli_campo_rastreio, None)
+                if meli_cfg.regras_atualizacao_status and isinstance(meli_cfg.regras_atualizacao_status, list):
+                    for r in meli_cfg.regras_atualizacao_status:
+                        if isinstance(r, dict) and r.get("coluna_pedido"):
+                            meli_rule_cols.add(r.get("coluna_pedido"))
+        except Exception as cfg_err:
+            log_error(
+                "GENERIC",
+                "pedidos",
+                "meli_batch_config",
+                MeliErrorCode.ORDER_SYNC_FAILED,
+                f"Erro ao carregar configuração ML no batch-update: {cfg_err}",
+                exc=cfg_err,
+                context={"empresa_id": current_user.id_empresa},
+            )
         
     for item in items:
         for key, value in item_data.items():
@@ -3073,7 +3165,7 @@ def batch_update_items(
     # 🎯 Lógica específica: Preencher data_despacho ou data_entrega/data_finalizacao se estiver atualizando situação de pedidos
     if model_name == "pedidos":
         hoje = datetime.now(TZ_BR).date()
-        if item_data.get("situacao") in ["Despachado", models.PedidoSituacaoEnum.despachado]:
+        if item_data.get("situacao") in ["Despachado", "Saiu para Entrega", models.PedidoSituacaoEnum.despachado, models.PedidoSituacaoEnum.saiu_para_entrega]:
             for item in items:
                 if getattr(item, "data_despacho", None) is None:
                     setattr(item, "data_despacho", hoje)
@@ -3104,24 +3196,29 @@ def batch_update_items(
             )
 
         # 🎯 Sincronização em lote com Marketplaces (Mercado Livre e Shopee)
-        if "situacao" in item_data or "status_intelipost" in item_data:
+        meli_rules_in_payload = any(col in item_data for col in meli_rule_cols)
+        should_sync_ml_status = ("situacao" in item_data or "status_intelipost" in item_data or meli_rules_in_payload)
+        should_sync_ml_tracking = bool(meli_campo_rastreio and meli_campo_rastreio in item_data)
+        if should_sync_ml_status or should_sync_ml_tracking or "situacao" in item_data or "status_intelipost" in item_data:
             meli_svc = None
             shopee_svc = None
             for item in items:
-                is_ml_order = bool(
-                    getattr(item, 'meli_order_id', None) or 
-                    getattr(item, 'meli_pack_id', None) or 
-                    getattr(item, 'meli_shipment_id', None) or
-                    "mercado livre" in (item.origem_venda or "").lower() or
-                    "pedido ml:" in (item.observacao or "").lower() or
-                    "id ml:" in (item.observacao or "").lower()
-                )
-                if is_ml_order:
+                is_ml_order = _is_ml_pedido(item)
+                if is_ml_order and (should_sync_ml_status or should_sync_ml_tracking):
                     try:
                         if not meli_svc:
                             from app.core.service.meli_service import MeliService
                             meli_svc = MeliService(db, current_user.id_empresa)
-                        _exec_async_generic(meli_svc.update_meli_order_status(item), {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)})
+                        if should_sync_ml_status:
+                            _exec_async_generic(meli_svc.update_meli_order_status(item), {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)})
+                        if should_sync_ml_tracking and not getattr(item, 'rastreio_enviado', False):
+                            new_track_val = getattr(item, meli_campo_rastreio, None)
+                            old_track_val = old_meli_tracking_by_id.get(getattr(item, "id", None))
+                            if new_track_val is not None and str(new_track_val).strip() != "" and str(new_track_val).strip() != str(old_track_val or "").strip():
+                                _exec_async_generic(
+                                    meli_svc.send_meli_tracking_link(item, tracking_url=str(new_track_val).strip()),
+                                    {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)},
+                                )
                     except Exception as e:
                         log_error(
                             "GENERIC",
@@ -3270,7 +3367,9 @@ def update_item(
     old_situacao = None
     old_intelipost_status = None
     old_shopee_order_status = None
+    old_meli_status_envio = None
     manual_shopee_status_mudou = False
+    manual_meli_status_mudou = False
     old_meli_tracking_val = None
     old_shopee_tracking_val = None
     meli_campo_rastreio = None
@@ -3285,6 +3384,8 @@ def update_item(
             old_intelipost_status = db_obj.status_intelipost
         if hasattr(db_obj, "shopee_order_status"):
             old_shopee_order_status = db_obj.shopee_order_status
+        if hasattr(db_obj, "meli_status_envio"):
+            old_meli_status_envio = db_obj.meli_status_envio
         
         try:
             meli_cfg = db.query(models.MeliConfiguracao).filter(
@@ -3454,6 +3555,17 @@ def update_item(
                         detail=f"Falha de comunicação com a Shopee: {str(shopee_err)}"
                     )
 
+        # 🎯 LÓGICA ESPECÍFICA: Validação e Envio Manual de Status para o Mercado Livre
+        new_meli_st_payload = item_data.get("meli_status_envio")
+        if new_meli_st_payload is not None:
+            manual_meli_status_mudou = _handle_manual_meli_status_update(
+                db=db,
+                id_empresa=current_user.id_empresa,
+                pedido=db_obj,
+                old_meli_status=old_meli_status_envio,
+                new_meli_status=new_meli_st_payload,
+            )
+
     # 🎯 CORREÇÃO PARA HASH DE SENHA NA ATUALIZAÇÃO
     if model_name == "usuarios":
         # 1. Chama a função específica que SABE fazer o hash da senha
@@ -3575,30 +3687,11 @@ def update_item(
                         context={"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)}
                     )
 
-            # Helper seguro para rodar corotina assíncrona em endpoint síncrono
             def _exec_async(coro):
-                try:
-                    import asyncio
-                    try:
-                        loop = asyncio.get_running_loop()
-                    except RuntimeError:
-                        loop = None
-                    if loop and loop.is_running():
-                        import concurrent.futures
-                        with concurrent.futures.ThreadPoolExecutor() as pool:
-                            return pool.submit(asyncio.run, coro).result()
-                    else:
-                        return asyncio.run(coro)
-                except Exception as exc:
-                    log_error(
-                        "GENERIC",
-                        "pedidos",
-                        "_exec_async",
-                        GenericErrorCode.TRIGGER_EXECUTION_FAILED,
-                        f"Erro ao executar tarefa assíncrona: {exc}",
-                        exc=exc,
-                        context={"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)}
-                    )
+                return _exec_async_generic(
+                    coro,
+                    {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)},
+                )
 
             # 🎯 LÓGICA ESPECÍFICA: Sincronização de Status com Mercado Livre
             meli_rules_changed = any(
@@ -3606,15 +3699,8 @@ def update_item(
                 for col, old_val in old_meli_rules_cols.items()
             )
             status_ml_mudou = (old_situacao != item.situacao) or (old_intelipost_status != item.status_intelipost) or meli_rules_changed
-            is_ml_order = bool(
-                getattr(item, 'meli_order_id', None) or 
-                getattr(item, 'meli_pack_id', None) or 
-                getattr(item, 'meli_shipment_id', None) or
-                "mercado livre" in (item.origem_venda or "").lower() or
-                "pedido ml:" in (item.observacao or "").lower() or
-                "id ml:" in (item.observacao or "").lower()
-            )
-            if is_ml_order and status_ml_mudou:
+            is_ml_order = _is_ml_pedido(item)
+            if not manual_meli_status_mudou and is_ml_order and status_ml_mudou:
                 try:
                     from app.core.service.meli_service import MeliService
                     meli_svc = MeliService(db, current_user.id_empresa)

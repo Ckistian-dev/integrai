@@ -16,7 +16,7 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
     ports:
       # Porta 5437 para não conflitar com os outros bancos (5432 e 5436)
-      - "5437:5432"
+      - "127.0.0.1:5437:5432"
     networks:
       - app-network
     healthcheck:
@@ -33,13 +33,14 @@ services:
     image: ckistian/integrai-backend:latest
     container_name: integrai_api
     restart: always
+    mem_limit: 1200m
     # Removido --reload para produção
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     volumes:
       - ./logs:/app/logs
     ports:
       # Mapeando 8002 externa -> 8000 interna (Seu Nginx vai apontar para a 8002)
-      - "8002:8000"
+      - "127.0.0.1:8002:8000"
     environment:
       - ENVIRONMENT=production
       - POSTGRES_SERVER=db

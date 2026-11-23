@@ -66,7 +66,10 @@ class Settings(BaseSettings):
 
     # Google Drive Backup Settings
     GOOGLE_SERVICE_ACCOUNT_JSON: Optional[str] = None
-    GOOGLE_DRIVE_FOLDER_ID: str = "1dwN1APH1MviWCyJnUFGkE2rdIIq6ujUU"
+    GOOGLE_DRIVE_CLIENT_ID: Optional[str] = None
+    GOOGLE_DRIVE_CLIENT_SECRET: Optional[str] = None
+    GOOGLE_DRIVE_REFRESH_TOKEN: Optional[str] = None
+    GOOGLE_DRIVE_FOLDER_ID: str = "1fX92LyLxIvwx44gXMA_7v10pbQ-a_q-B"
 
     # Configuração para o Pydantic ler o arquivo .env (sintaxe Pydantic V2)
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore")

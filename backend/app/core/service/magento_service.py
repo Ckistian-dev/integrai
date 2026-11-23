@@ -3,6 +3,7 @@ import logging
 import json
 import re
 import time
+import unicodedata
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
@@ -80,22 +81,109 @@ class MagentoService:
             signature_method=SIGNATURE_HMAC_SHA256
         )
 
+    @staticmethod
+    def _normalize_text(text: Any) -> str:
+        """Remove acentos, normaliza pontuação para espaços e converte para minúsculas."""
+        if not text:
+            return ""
+        nfd = unicodedata.normalize("NFD", str(text))
+        sem_acento = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+        limpo = re.sub(r"[^a-z0-9]+", " ", sem_acento.lower())
+        return " ".join(limpo.split())
+
     def _map_payment_method(self, method_str: str) -> tuple:
         """Mapeia método de pagamento do Magento para FiscalPagamentoEnum do ERP."""
         if not method_str:
             return FiscalPagamentoEnum.outros, "Outros"
-        
-        m_lower = method_str.strip().lower()
-        if "pix" in m_lower:
+
+        norm = self._normalize_text(method_str)
+        tokens = set(norm.split())
+
+        if "pix" in tokens or "pix" in norm:
             return FiscalPagamentoEnum.pix, "PIX"
-        elif any(c in m_lower for c in ["credit", "credito", "cartao", "card", "cc"]):
-            return FiscalPagamentoEnum.cartao_credito, "CARTÃO DE CRÉDITO"
-        elif any(d in m_lower for d in ["debit", "debito"]):
+        if any(term in norm for term in ["credito loja", "storecredit", "store credit"]):
+            return FiscalPagamentoEnum.credito_loja, "CRÉDITO LOJA"
+        if "vale alimentacao" in norm:
+            return FiscalPagamentoEnum.vale_alimentacao, "VALE ALIMENTAÇÃO"
+        if "vale refeicao" in norm:
+            return FiscalPagamentoEnum.vale_refeicao, "VALE REFEIÇÃO"
+        if any(term in norm for term in ["vale presente", "giftcard", "gift card"]):
+            return FiscalPagamentoEnum.vale_presente, "VALE PRESENTE"
+        if "vale combustivel" in norm:
+            return FiscalPagamentoEnum.vale_combustivel, "VALE COMBUSTÍVEL"
+        if "debito em conta" in norm:
+            return FiscalPagamentoEnum.debito_em_conta, "DÉBITO EM CONTA"
+        if any(d in norm for d in ["debit", "debito"]):
             return FiscalPagamentoEnum.cartao_debito, "CARTÃO DÉBITO"
-        elif "boleto" in m_lower or "ticket" in m_lower:
+        if any(c in norm for c in ["credit", "credito", "cartao", "card"]) or "cc" in tokens:
+            return FiscalPagamentoEnum.cartao_credito, "CARTÃO DE CRÉDITO"
+        if any(b in norm for b in ["boleto", "ticket"]):
             return FiscalPagamentoEnum.boleto_bancario, "BOLETO BANCÁRIO"
-        else:
-            return FiscalPagamentoEnum.outros, method_str.replace('_', ' ').title()
+        if any(t in norm for t in ["banktransfer", "transferencia", "deposito"]):
+            return FiscalPagamentoEnum.deposito_bancario, "DEPÓSITO BANCÁRIO"
+        if any(m in norm for m in ["cashondelivery", "dinheiro"]) or "cash" in tokens:
+            return FiscalPagamentoEnum.dinheiro, "DINHEIRO"
+        if any(q in norm for q in ["checkmo", "cheque"]):
+            return FiscalPagamentoEnum.cheque, "CHEQUE"
+        if any(s in norm for s in ["sem pagamento"]) or "free" in tokens:
+            return FiscalPagamentoEnum.sem_pagamento, "SEM PAGAMENTO"
+        if "duplicata" in norm:
+            return FiscalPagamentoEnum.duplicata_mercantil, "DUPLICATA MERCANTIL"
+
+        return FiscalPagamentoEnum.outros, str(method_str).replace('_', ' ').strip().title()
+
+    def _collect_payment_candidates(self, order_data: dict) -> list:
+        """Coleta textos candidatos de pagamento em method, additional_information e extension_attributes."""
+        payment_info = order_data.get('payment') or {}
+        candidates = []
+
+        raw_method = payment_info.get('method')
+        if raw_method:
+            candidates.append(str(raw_method).strip())
+
+        add_info = payment_info.get('additional_information')
+        if isinstance(add_info, list):
+            for entry in add_info:
+                if entry and not isinstance(entry, (dict, list)):
+                    candidates.append(str(entry).strip())
+                elif isinstance(entry, dict):
+                    for v in entry.values():
+                        if v and not isinstance(v, (dict, list)):
+                            candidates.append(str(v).strip())
+        elif isinstance(add_info, dict):
+            for v in add_info.values():
+                if v and not isinstance(v, (dict, list)):
+                    candidates.append(str(v).strip())
+        elif isinstance(add_info, str) and add_info.strip():
+            candidates.append(add_info.strip())
+
+        ext_attrs = order_data.get('extension_attributes') or {}
+        ext_pay_info = ext_attrs.get('payment_additional_info')
+        if isinstance(ext_pay_info, list):
+            for item in ext_pay_info:
+                if isinstance(item, dict) and item.get('value'):
+                    candidates.append(str(item['value']).strip())
+
+        if payment_info.get('cc_type') or payment_info.get('cc_last4'):
+            candidates.append("credit_card")
+
+        return candidates
+
+    def _extract_payment_method(self, order_data: dict) -> tuple:
+        """Resolve a forma de pagamento considerando gateway, additional_information e extension_attributes."""
+        candidates = self._collect_payment_candidates(order_data)
+        fallback = None
+
+        for candidate in candidates:
+            mapped_enum, mapped_desc = self._map_payment_method(candidate)
+            if mapped_enum != FiscalPagamentoEnum.outros:
+                return mapped_enum, mapped_desc
+            if fallback is None and mapped_desc:
+                fallback = (mapped_enum, mapped_desc)
+
+        if fallback:
+            return fallback
+        return FiscalPagamentoEnum.outros, "Outros"
 
     def _extract_field_value(self, order, field):
         """Helper para extrair valor do pedido para filtragem, tratando campos virtuais"""
@@ -382,44 +470,99 @@ class MagentoService:
                 
         return current_date.date()
 
-    def _find_carrier(self, shipping_description: str) -> models.Cadastro:
-        """Busca transportadora baseada na descrição do frete (Contém)"""
-        if not shipping_description:
-            return None
-            
-        # Limpeza e extração do nome
-        # Ex: "Opções de frete - Rodonaves Standard 2 - Em média 8 dias..." -> "Rodonaves Standard 2"
-        clean_desc = shipping_description.replace("Opções de frete - ", "")
-        parts = clean_desc.split(" - ")
-        carrier_name = parts[0].strip()
-        
-        if not carrier_name:
-            return None
-            
-        # Busca 1: Nome ou Fantasia CONTÉM o nome extraído
-        carrier = self.db.query(models.Cadastro).filter(
-            or_(
-                models.Cadastro.nome_razao.ilike(f"%{carrier_name}%"),
-                models.Cadastro.fantasia.ilike(f"%{carrier_name}%")
-            ),
-            models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.transportadora,
-            models.Cadastro.id_empresa == self.id_empresa
-        ).first()
-        
-        # Busca 2: Se não encontrou, verifica se o nome ou fantasia de alguma transportadora da empresa está contido na descrição
-        if not carrier:
-            carriers = self.db.query(models.Cadastro).filter(
-                models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.transportadora,
-                models.Cadastro.id_empresa == self.id_empresa,
-                models.Cadastro.situacao == True
-            ).all()
-            for c in carriers:
-                c_name = (c.fantasia or c.nome_razao or "").strip()
-                if c_name and c_name.lower() in clean_desc.lower():
-                    carrier = c
-                    break
+    _CARRIER_STOPWORDS = {
+        "frete", "opcoes", "opcao", "selecione", "tabela", "entrega", "envio",
+        "normal", "standard", "express", "expresso", "economico", "economica",
+        "rodoviario", "rodoviaria", "package", "com", "media", "dias", "dia",
+        "uteis", "util", "gratis", "fixo", "padrao", "melhor", "frenet",
+        "intelipost", "transportes", "transporte", "transportadora", "logistica",
+        "encomendas", "cargas", "ltda", "eireli", "me", "epp", "sa", "de", "da", "do", "e", "em"
+    }
 
-        return carrier
+    def _extract_carrier_label(self, shipping_description: Optional[str]) -> str:
+        """Remove prefixos comuns de módulos de frete do Magento e extrai o nome principal."""
+        if not shipping_description:
+            return ""
+        clean = str(shipping_description).strip()
+        clean = re.sub(
+            r"^(?:op[çc][õo]es de frete|selecione o frete|tabela de frete|frete|envio)\s*-\s*",
+            "",
+            clean,
+            flags=re.IGNORECASE
+        )
+        parts = [p.strip() for p in clean.split(" - ") if p.strip()]
+        return parts[0] if parts else clean
+
+    def _significant_tokens(self, text: str) -> set:
+        """Extrai tokens significativos para comparação entre descrição do Magento e cadastro do ERP."""
+        norm = self._normalize_text(text)
+        return {
+            t for t in norm.split()
+            if len(t) >= 3 and not t.isdigit() and t not in self._CARRIER_STOPWORDS
+        }
+
+    def _find_carrier(self, shipping_description: Optional[str], shipping_method: Optional[str] = None) -> Optional[models.Cadastro]:
+        """Busca transportadora ativa do ERP por descrição de frete ou shipping_method do Magento."""
+        if not shipping_description and not shipping_method:
+            return None
+
+        clean_desc = str(shipping_description or "").strip()
+        clean_desc = re.sub(
+            r"^(?:op[çc][õo]es de frete|selecione o frete|tabela de frete|frete|envio)\s*-\s*",
+            "",
+            clean_desc,
+            flags=re.IGNORECASE
+        )
+        carrier_name = self._extract_carrier_label(shipping_description)
+
+        carriers = self.db.query(models.Cadastro).filter(
+            models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.transportadora,
+            models.Cadastro.id_empresa == self.id_empresa,
+            models.Cadastro.situacao == True
+        ).all()
+
+        if not carriers:
+            return None
+
+        carrier_norm = self._normalize_text(carrier_name)
+        desc_norm = self._normalize_text(clean_desc)
+        method_norm = self._normalize_text(shipping_method or "")
+        combined_norm = f"{desc_norm} {method_norm}".strip()
+        combined_tokens = set(combined_norm.split())
+
+        # 1. Substring normalizada direta em nome_razao ou fantasia (somente termos não genéricos)
+        if carrier_norm and carrier_norm not in self._CARRIER_STOPWORDS and len(carrier_norm) >= 3:
+            for c in carriers:
+                for field_val in (c.fantasia, c.nome_razao):
+                    f_norm = self._normalize_text(field_val)
+                    if f_norm and (carrier_norm in f_norm or f_norm in desc_norm):
+                        return c
+
+        # 2. Aliases conhecidos (ex: SEDEX / PAC / Mini Envios -> Correios)
+        if combined_tokens & {"sedex", "pac", "correios"} or "mini envios" in combined_norm:
+            for c in carriers:
+                for field_val in (c.fantasia, c.nome_razao):
+                    f_norm = self._normalize_text(field_val)
+                    if "correios" in f_norm or "ect" in f_norm.split():
+                        return c
+
+        # 3. Correspondência por tokens significativos (descrição principal primeiro, depois shipping_method)
+        for source_text in (carrier_name, clean_desc, shipping_method or ""):
+            sig_tokens = self._significant_tokens(source_text)
+            if not sig_tokens:
+                continue
+            best_carrier = None
+            best_score = 0
+            for c in carriers:
+                c_tokens = self._significant_tokens(c.fantasia or "") | self._significant_tokens(c.nome_razao or "")
+                overlap = len(sig_tokens & c_tokens)
+                if overlap > best_score:
+                    best_score = overlap
+                    best_carrier = c
+            if best_carrier and best_score > 0:
+                return best_carrier
+
+        return None
 
     def import_order(self, magento_entity_id: int):
         """Importa um pedido específico pelo entity_id"""
@@ -540,29 +683,82 @@ class MagentoService:
 
         logger.debug(f"Total calculado dos itens: {total_calculado}")
         
+        # --- Extrair Endereço de Entrega (Shipping) e shipping_method ---
+        shipping_address = {}
+        shipping_method_raw = order_data.get('shipping_method') or ''
+        extension_attributes = order_data.get('extension_attributes') or {}
+        shipping_assignments = extension_attributes.get('shipping_assignments', [])
+        if shipping_assignments:
+            first_shipping = shipping_assignments[0].get('shipping') or {}
+            shipping_address = first_shipping.get('address') or {}
+            if not shipping_method_raw:
+                shipping_method_raw = first_shipping.get('method') or ''
+        if not shipping_address:
+            shipping_address = order_data.get('billing_address', {}) # Fallback
+
         # --- Extração de Frete e Transportadora ---
         shipping_amount = float(order_data.get('base_shipping_amount') or order_data.get('shipping_amount') or 0.0)
         shipping_desc = order_data.get('shipping_description', '')
+        payment_info = order_data.get('payment') or {}
+
+        log_info(
+            "MAGENTO",
+            "magento_service",
+            "import_order",
+            LogStatus.PROCESSING,
+            f"Dados brutos de frete e pagamento do pedido Magento {magento_entity_id}",
+            context={
+                "empresa_id": self.id_empresa,
+                "entity_id": magento_entity_id,
+                "increment_id": order_data.get('increment_id'),
+                "shipping_description": shipping_desc,
+                "shipping_method": shipping_method_raw,
+                "payment_method": payment_info.get('method'),
+                "payment_additional_information": payment_info.get('additional_information'),
+                "payment_additional_info": extension_attributes.get('payment_additional_info'),
+            },
+        )
+
         data_entrega = self._calculate_delivery_date(shipping_desc, order_data.get('created_at'))
-        transportadora = self._find_carrier(shipping_desc)
+        transportadora = self._find_carrier(shipping_desc, shipping_method=shipping_method_raw)
         id_transportadora = transportadora.id_sequencial if transportadora else None
         
         carrier_warning = None
-        if shipping_desc and not transportadora:
-             clean_desc = shipping_desc.replace("Opções de frete - ", "")
-             parts = clean_desc.split(" - ")
-             carrier_name = parts[0].strip()
-             if carrier_name:
-                 carrier_warning = f"Transportadora '{carrier_name}' não encontrada. Campo deixado vazio."
-
-        # --- Extrair Endereço de Entrega (Shipping) ---
-        shipping_address = {}
-        extension_attributes = order_data.get('extension_attributes', {})
-        shipping_assignments = extension_attributes.get('shipping_assignments', [])
-        if shipping_assignments:
-            shipping_address = shipping_assignments[0].get('shipping', {}).get('address', {})
-        else:
-            shipping_address = order_data.get('billing_address', {}) # Fallback
+        if transportadora:
+            log_info(
+                "MAGENTO",
+                "magento_service",
+                "import_order",
+                LogStatus.SUCCESS,
+                f"Transportadora vinculada no ERP para pedido Magento {magento_entity_id}: '{transportadora.nome_razao}'",
+                context={
+                    "empresa_id": self.id_empresa,
+                    "entity_id": magento_entity_id,
+                    "carrier_id": transportadora.id_sequencial,
+                    "carrier_nome_razao": transportadora.nome_razao,
+                    "carrier_fantasia": transportadora.fantasia,
+                    "shipping_description": shipping_desc,
+                    "shipping_method": shipping_method_raw,
+                },
+            )
+        elif shipping_desc or shipping_method_raw:
+            carrier_name = self._extract_carrier_label(shipping_desc) or shipping_method_raw
+            if carrier_name:
+                carrier_warning = f"Transportadora '{carrier_name}' não encontrada. Campo deixado vazio."
+            log_warning(
+                "MAGENTO",
+                "magento_service",
+                "import_order",
+                MagentoErrorCode.ORDER_SYNC_FAILED,
+                f"Transportadora não encontrada no ERP para pedido Magento {magento_entity_id}",
+                context={
+                    "empresa_id": self.id_empresa,
+                    "entity_id": magento_entity_id,
+                    "carrier_extraido": carrier_name,
+                    "shipping_description": shipping_desc,
+                    "shipping_method": shipping_method_raw,
+                },
+            )
 
         street_lines = shipping_address.get('street', [])
         rua = street_lines[0] if len(street_lines) > 0 else ''
@@ -591,9 +787,42 @@ class MagentoService:
         total_com_descontos = round(max(0.0, total_bruto - desconto_order), 2)
 
         # Mapeamento do Pagamento
-        payment_info = order_data.get('payment', {})
-        pm_method_raw = payment_info.get('method', '')
-        pagamento_enum, pagamento_desc = self._map_payment_method(pm_method_raw)
+        pagamento_enum, pagamento_desc = self._extract_payment_method(order_data)
+        caixa_padrao = getattr(self.config, 'caixa_padrao', None)
+        ind_pag = 1 if pagamento_enum.value in ['03', '05', '14', '15'] else 0
+
+        if pagamento_enum == FiscalPagamentoEnum.outros:
+            log_warning(
+                "MAGENTO",
+                "magento_service",
+                "import_order",
+                MagentoErrorCode.ORDER_SYNC_FAILED,
+                f"Meio de pagamento do pedido Magento {magento_entity_id} caiu em Outros (99)",
+                context={
+                    "empresa_id": self.id_empresa,
+                    "entity_id": magento_entity_id,
+                    "payment_method": payment_info.get('method'),
+                    "payment_additional_information": payment_info.get('additional_information'),
+                    "mapped_code": pagamento_enum.value,
+                    "mapped_desc": pagamento_desc,
+                },
+            )
+        else:
+            log_info(
+                "MAGENTO",
+                "magento_service",
+                "import_order",
+                LogStatus.SUCCESS,
+                f"Meio de pagamento mapeado para pedido Magento {magento_entity_id}: {pagamento_enum.value} ({pagamento_desc})",
+                context={
+                    "empresa_id": self.id_empresa,
+                    "entity_id": magento_entity_id,
+                    "payment_method": payment_info.get('method'),
+                    "mapped_code": pagamento_enum.value,
+                    "mapped_desc": pagamento_desc,
+                    "caixa_padrao": caixa_padrao,
+                },
+            )
 
         # Observações ricas com informações de desconto e cupom
         obs_parts = [f"Pedido importado do Magento. ID Magento: {magento_entity_id}. Increment ID: {order_data.get('increment_id')}."]
@@ -636,10 +865,13 @@ class MagentoService:
             # --- FORMA DE PAGAMENTO ---
             pagamento=pagamento_enum,
             pagamento_descricao=pagamento_desc,
+            caixa_destino_origem=caixa_padrao,
             pagamentos=[{
-                "forma": pagamento_enum.value,
-                "descricao": pagamento_desc,
-                "valor": total_com_descontos
+                "pagamento": pagamento_enum.value,
+                "pagamento_descricao": pagamento_desc,
+                "caixa_destino_origem": caixa_padrao or "",
+                "valor": total_com_descontos,
+                "ind_pag": ind_pag
             }],
 
             itens=itens_erp,

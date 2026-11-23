@@ -1,6 +1,8 @@
 import logging
 import json
 from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from app.core.config import settings
 
@@ -9,19 +11,39 @@ logger = logging.getLogger(__name__)
 class GoogleDriveService:
     def __init__(self):
         self.service = None
+        self.creds = None
         self.scopes = ['https://www.googleapis.com/auth/drive']
         
         try:
+            if (
+                settings.GOOGLE_DRIVE_CLIENT_ID
+                and settings.GOOGLE_DRIVE_CLIENT_SECRET
+                and settings.GOOGLE_DRIVE_REFRESH_TOKEN
+            ):
+                logger.info("Drive: Autenticando via OAuth2 Refresh Token (conta pessoal 5TB)...")
+                self.creds = Credentials(
+                    token=None,
+                    refresh_token=settings.GOOGLE_DRIVE_REFRESH_TOKEN,
+                    token_uri="https://oauth2.googleapis.com/token",
+                    client_id=settings.GOOGLE_DRIVE_CLIENT_ID,
+                    client_secret=settings.GOOGLE_DRIVE_CLIENT_SECRET,
+                    scopes=self.scopes,
+                )
+                self.creds.refresh(Request())
+                self.service = build('drive', 'v3', credentials=self.creds)
+                logger.info("Drive: Serviço OAuth2 inicializado com sucesso.")
+                return
+
             json_str = settings.GOOGLE_SERVICE_ACCOUNT_JSON
             
             if not json_str:
-                logger.warning("Drive: GOOGLE_SERVICE_ACCOUNT_JSON não está configurado no .env. Serviço não inicializado.")
+                logger.warning("Drive: Credenciais OAuth2 e GOOGLE_SERVICE_ACCOUNT_JSON não configuradas no .env. Serviço não inicializado.")
                 return
             
             # Convertemos a string para dicionário
             creds_info = json.loads(json_str)
             
-            logger.info("Drive: Autenticando via credenciais do Settings...")
+            logger.info("Drive: Autenticando via credenciais Service Account do Settings...")
             self.creds = service_account.Credentials.from_service_account_info(
                 creds_info, scopes=self.scopes
             )
@@ -193,22 +215,65 @@ class GoogleDriveService:
             logger.error(f"Erro ao criar pasta: {e}")
             raise e
 
-    def upload_file(self, file_content_bytes: bytes, file_name: str, parent_folder_id: str, mime_type: str = 'application/octet-stream') -> str:
-        """Uploads a file (from bytes) to a specific Google Drive folder."""
-        from googleapiclient.http import MediaInMemoryUpload
+    def upload_file(
+        self,
+        file_content_bytes: bytes = None,
+        file_name: str = None,
+        parent_folder_id: str = None,
+        mime_type: str = 'application/octet-stream',
+        file_path: str = None,
+        chunksize: int = 50 * 1024 * 1024
+    ) -> str:
+        """
+        Faz upload de arquivo para uma pasta específica do Google Drive.
+        Se `file_path` for fornecido, realiza upload via streaming direto do disco com
+        `MediaFileUpload` em chunks (resumable=True), evitando o consumo excessivo de memória RAM.
+        Caso contrário, utiliza `MediaInMemoryUpload` a partir dos bytes em memória.
+        """
+        import os
+        from googleapiclient.http import MediaFileUpload, MediaInMemoryUpload
         if not self.service: raise Exception("Serviço do Google Drive não inicializado.")
         try:
             file_metadata = {
                 'name': file_name,
                 'parents': [parent_folder_id]
             }
-            media = MediaInMemoryUpload(file_content_bytes, mimetype=mime_type, resumable=True)
-            file = self.service.files().create(
-                body=file_metadata,
-                media_body=media,
-                fields='id'
-            ).execute()
-            return file.get('id')
+            if file_path and os.path.exists(file_path):
+                file_size = os.path.getsize(file_path)
+                logger.info(
+                    f"Drive: Iniciando upload via streaming de disco para '{file_name}' "
+                    f"({file_size / (1024*1024):.2f} MB, chunks de {chunksize / (1024*1024):.1f} MB)..."
+                )
+                media = MediaFileUpload(
+                    file_path,
+                    mimetype=mime_type,
+                    resumable=True,
+                    chunksize=chunksize
+                )
+                request = self.service.files().create(
+                    body=file_metadata,
+                    media_body=media,
+                    fields='id'
+                )
+                response = None
+                while response is None:
+                    status, response = request.next_chunk()
+                    if status:
+                        progress_pct = int(status.progress() * 100)
+                        logger.info(f"Drive: Upload de '{file_name}' - {progress_pct}% concluído.")
+                file_id = response.get('id')
+                logger.info(f"Drive: Upload de '{file_name}' concluído com sucesso. ID: {file_id}")
+                return file_id
+            elif file_content_bytes is not None:
+                media = MediaInMemoryUpload(file_content_bytes, mimetype=mime_type, resumable=True)
+                file = self.service.files().create(
+                    body=file_metadata,
+                    media_body=media,
+                    fields='id'
+                ).execute()
+                return file.get('id')
+            else:
+                raise ValueError("Nenhum 'file_path' ou 'file_content_bytes' fornecido para upload.")
         except Exception as e:
             logger.error(f"Erro ao fazer upload de arquivo para a pasta {parent_folder_id}: {e}")
             raise e
