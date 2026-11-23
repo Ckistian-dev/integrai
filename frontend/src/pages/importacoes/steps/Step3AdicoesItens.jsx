@@ -71,7 +71,8 @@ const Step3AdicoesItens = ({
         if (prod) {
           if (!updated.ncm && prod.ncm) updated.ncm = prod.ncm;
           if (!updated.unidade && prod.unidade) updated.unidade = prod.unidade;
-          if (!updated.descricao && prod.nome) updated.descricao = prod.nome;
+          const prodDesc = prod.descricao || prod.nome;
+          if (!updated.descricao && prodDesc) updated.descricao = prodDesc;
         }
       }
       next[idx] = updated;
@@ -304,7 +305,7 @@ const Step3AdicoesItens = ({
                         {produtos.map((p) => (
                           <option key={p.id_sequencial} value={p.id_sequencial}>
                             {p.sku ? `[${p.sku}] ` : ''}
-                            {p.nome}
+                            {p.descricao || p.nome}
                           </option>
                         ))}
                       </select>

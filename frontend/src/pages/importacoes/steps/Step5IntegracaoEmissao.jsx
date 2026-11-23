@@ -64,15 +64,13 @@ const Step5IntegracaoEmissao = ({
       Number(processo.total_ii || 0) +
       Number(processo.total_ipi || 0) +
       Number(processo.total_pis || 0) +
-      Number(processo.total_cofins || 0);
+      Number(processo.total_cofins || 0) +
+      Number(processo.valor_siscomex || 0) +
+      Number(processo.valor_afrmm || 0);
     const valIcms = Number(processo.total_icms || 0) + Number(processo.total_fcp || 0);
     const valDesp =
-      Number(processo.valor_frete_intl || 0) +
-      Number(processo.valor_seguro_intl || 0) +
-      Number(processo.valor_afrmm || 0) +
-      Number(processo.valor_siscomex || 0) +
-      Number(processo.valor_capatazia || 0) +
       Number(processo.valor_despachante || 0) +
+      Number(processo.valor_capatazia || 0) +
       Number(processo.outras_despesas_aduaneiras || 0);
 
     return [
@@ -82,19 +80,19 @@ const Step5IntegracaoEmissao = ({
         detalhe: 'Valor FOB convertido em BRL',
       },
       {
-        titulo: '2. Tributos Federais (Receita Federal)',
+        titulo: '2. DARF Federal (Receita Federal)',
         valor: valFederal,
-        detalhe: 'II + IPI + PIS + COFINS',
+        detalhe: 'II + IPI + PIS + COFINS + Siscomex + AFRMM',
       },
       {
-        titulo: '3. ICMS + FCP (SEFAZ Estadual)',
+        titulo: '3. GNRE / ICMS Estadual (SEFAZ)',
         valor: valIcms,
-        detalhe: 'Guia ICMS Importação',
+        detalhe: 'ICMS + FCP Importação',
       },
       {
-        titulo: '4. Despesas Aduaneiras / Despachante',
+        titulo: '4. Despachante / Outras Despesas',
         valor: valDesp,
-        detalhe: 'Frete + Seguro + AFRMM + Siscomex + Capatazia + Despachante',
+        detalhe: 'Despachante + Capatazia + Outras Despesas Aduaneiras',
       },
     ];
   }, [processo]);

@@ -120,7 +120,8 @@ const Step4SimulacaoCustos = ({
                   Number(it.rateio_despesas_aduaneiras || 0);
                 const pisCofins = Number(it.valor_pis || 0) + Number(it.valor_cofins || 0);
                 const icmsFcp = Number(it.valor_icms || 0) + Number(it.valor_fcp || 0);
-                const custoAtual = prod?.preco_custo != null ? Number(prod.preco_custo) : null;
+                const rawCustoAtual = prod?.custo ?? prod?.preco_custo;
+                const custoAtual = rawCustoAtual != null ? Number(rawCustoAtual) : null;
                 const custoLanded = Number(it.custo_unitario_landed || 0);
                 const variacaoPct =
                   custoAtual && custoAtual > 0 ? ((custoLanded - custoAtual) / custoAtual) * 100 : null;
