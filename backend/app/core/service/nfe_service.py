@@ -2171,6 +2171,17 @@ class NFeService:
         # --- NOVA LÓGICA: VERIFICA SE JÁ ESTÁ AUTORIZADA ---
         # Se já estiver autorizada (cStat 100) e tiver XML, apenas tenta re-enviar para o ML se necessário
         if pedido.status_sefaz and pedido.status_sefaz.startswith('100') and pedido.xml_autorizado:
+            if pedido.tipo_operacao == RegraTipoOperacaoEnum.importacao:
+                return {
+                    "success": True,
+                    "nfe": {"success": True, "message": "Nota já autorizada anteriormente.", "chave": pedido.chave_acesso},
+                    "meli": None,
+                    "intelipost": None,
+                    "email": None,
+                    "xml": pedido.xml_autorizado,
+                    "pdf": pedido.pdf_danfe
+                }
+
             # --- EXECUTA INTEGRAÇÕES ---
             meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
                 pedido, pedido.xml_autorizado, pedido.pdf_danfe
@@ -2229,88 +2240,167 @@ class NFeService:
             # Define UF do Cliente (prioridade para o endereço do pedido)
             uf_cliente_obj = pedido.endereco_estado or cli_db.estado
             uf_cliente = (uf_cliente_obj.value if hasattr(uf_cliente_obj, 'value') else uf_cliente_obj or "").upper()
-            
-            tipo_doc = 'CPF' if len(self._limpar_formatacao(cli_db.cpf_cnpj)) == 11 else 'CNPJ'
-            
-            # Lógica para indicador IE e Inscrição Estadual
-            raw_ie = str(cli_db.inscricao_estadual or '').strip()
-            ie_clean = self._limpar_formatacao(raw_ie)
-            
-            ind_ie = 9 # Default: Não contribuinte
-            if cli_db.indicador_ie:
-                try:
-                    val_str = cli_db.indicador_ie.value if hasattr(cli_db.indicador_ie, 'value') else str(cli_db.indicador_ie)
-                    ind_ie = int(val_str)
-                except:
-                    ind_ie = 9
+            is_ex_dest = (uf_cliente == 'EX')
+            ex_dest_data = None
 
-            # Ajustes inteligentes:
-            # 1. Se no cadastro a IE for 'ISENTO' / 'ISENTA' ou ind_ie for 2
-            if raw_ie.upper() in ['ISENTO', 'ISENTA'] or ind_ie == 2:
-                ind_ie = 2
+            if is_ex_dest:
+                ind_ie = 9
                 ie_clean = None
-            # 2. Se houver dígitos de IE preenchidos no cadastro, força ind_ie = 1 (Contribuinte ICMS)
-            elif ie_clean:
-                ind_ie = 1
-            else:
-                ie_clean = None
-
-            # Em homologação, a Razão Social do destinatário deve ser fixa (Regra SEFAZ)
-            razao_social_cli = cli_db.nome_razao
-            if ambiente_homologacao:
-                razao_social_cli = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
-
-            # --- PRÉ-VALIDAÇÃO E SANITIZAÇÃO DO CLIENTE (DESTINATÁRIO) ---
-            razao_social_clean = self._limpar_texto(razao_social_cli)
-            logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
-            numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero)
-            complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
-            bairro_clean = self._limpar_texto(pedido.endereco_bairro or cli_db.bairro)
-            municipio_clean = self._limpar_texto(pedido.endereco_cidade or cli_db.cidade)
-            cep_clean = self._limpar_formatacao(pedido.endereco_cep or cli_db.cep)
-            telefone_clean = self._limpar_formatacao(cli_db.telefone or cli_db.celular)
-            
-            erros_cliente = []
-            if not razao_social_clean:
-                erros_cliente.append("Nome/Razão Social")
-            if not logradouro_clean:
-                erros_cliente.append("Logradouro (Rua/Avenida)")
-            if not numero_clean:
-                erros_cliente.append("Número (se não houver, preencha como 'S/N')")
-            if not bairro_clean:
-                erros_cliente.append("Bairro")
-            if not municipio_clean:
-                erros_cliente.append("Município/Cidade")
-            if not uf_cliente:
-                erros_cliente.append("Estado (UF)")
-            if not cep_clean or len(cep_clean) != 8:
-                erros_cliente.append("CEP válido (8 dígitos)")
-            if ind_ie == 1 and not ie_clean:
-                erros_cliente.append("Inscrição Estadual (IE) válida para destinatário Contribuinte do ICMS")
-                
-            if erros_cliente:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Erro ao emitir NFe: O cadastro do destinatário ou o endereço de entrega do pedido está incompleto. Por favor, preencha os seguintes campos obrigatórios: {', '.join(erros_cliente)}."
+                id_estrangeiro_clean = self._limpar_texto(
+                    getattr(cli_db, 'id_estrangeiro', None) or cli_db.cpf_cnpj or '',
+                    max_len=20
                 )
+                codigo_pais_clean = self._limpar_formatacao(getattr(cli_db, 'codigo_pais', None) or '')
+                pais_nome_clean = self._limpar_texto(getattr(cli_db, 'pais', None) or '', max_len=60)
+                if codigo_pais_clean and not pais_nome_clean:
+                    try:
+                        from pynfe.utils import obter_pais_por_codigo
+                        pais_nome_clean = self._limpar_texto(obter_pais_por_codigo(codigo_pais_clean) or '', max_len=60)
+                    except Exception:
+                        pais_nome_clean = ''
 
-            cliente = Cliente(
-                razao_social=razao_social_clean,
-                tipo_documento=tipo_doc,
-                email=self._limpar_texto(cli_db.email or ''),
-                numero_documento=self._limpar_formatacao(cli_db.cpf_cnpj),
-                indicador_ie=ind_ie,
-                inscricao_estadual=ie_clean or '',
-                endereco_logradouro=logradouro_clean,
-                endereco_numero=numero_clean,
-                endereco_complemento=complemento_clean,
-                endereco_bairro=bairro_clean,
-                endereco_municipio=municipio_clean,
-                endereco_uf=uf_cliente,
-                endereco_cep=cep_clean,
-                endereco_pais=CODIGO_BRASIL,
-                endereco_telefone=telefone_clean
-            )
+                razao_social_cli = cli_db.nome_razao
+                if ambiente_homologacao:
+                    razao_social_cli = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
+
+                razao_social_clean = self._limpar_texto(razao_social_cli)
+                logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
+                numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero or 'S/N')
+                complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
+                bairro_clean = self._limpar_texto(pedido.endereco_bairro or cli_db.bairro or 'EXTERIOR')
+                municipio_clean = self._limpar_texto(pedido.endereco_cidade or cli_db.cidade or 'EXTERIOR')
+                telefone_clean = self._limpar_formatacao(cli_db.telefone or cli_db.celular)
+
+                erros_cliente = []
+                if not razao_social_clean:
+                    erros_cliente.append("Nome/Razão Social")
+                if not logradouro_clean:
+                    erros_cliente.append("Logradouro (Rua/Avenida)")
+                if not codigo_pais_clean:
+                    erros_cliente.append("Código do País (cPais)")
+                if erros_cliente:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Erro ao emitir NFe: O cadastro do destinatário exterior (EX) está incompleto. Preencha: {', '.join(erros_cliente)}."
+                    )
+
+                ex_dest_data = {
+                    'idEstrangeiro': id_estrangeiro_clean,
+                    'xNome': razao_social_clean,
+                    'xLgr': logradouro_clean,
+                    'nro': numero_clean,
+                    'xCpl': complemento_clean,
+                    'xBairro': bairro_clean,
+                    'cMun': '9999999',
+                    'xMun': municipio_clean or 'EXTERIOR',
+                    'UF': 'EX',
+                    'cPais': codigo_pais_clean,
+                    'xPais': pais_nome_clean or 'EXTERIOR',
+                    'fone': telefone_clean,
+                    'email': self._limpar_texto(cli_db.email or ''),
+                }
+
+                # Passa placeholders nacionais seguros para evitar ValueError no PyNFE SerializacaoXML;
+                # a tag <dest> é reescrita em lxml logo após a serialização.
+                cliente = Cliente(
+                    razao_social=razao_social_clean,
+                    tipo_documento='CNPJ',
+                    email=ex_dest_data['email'],
+                    numero_documento='00000000000000',
+                    indicador_ie=9,
+                    inscricao_estadual='',
+                    endereco_logradouro=logradouro_clean,
+                    endereco_numero=numero_clean,
+                    endereco_complemento=complemento_clean,
+                    endereco_bairro=bairro_clean,
+                    endereco_municipio=self._limpar_texto(self.empresa.cidade or 'CURITIBA'),
+                    endereco_uf=uf_empresa,
+                    endereco_cep='80000000',
+                    endereco_pais=CODIGO_BRASIL,
+                    endereco_telefone=telefone_clean
+                )
+            else:
+                tipo_doc = 'CPF' if len(self._limpar_formatacao(cli_db.cpf_cnpj)) == 11 else 'CNPJ'
+                
+                # Lógica para indicador IE e Inscrição Estadual
+                raw_ie = str(cli_db.inscricao_estadual or '').strip()
+                ie_clean = self._limpar_formatacao(raw_ie)
+                
+                ind_ie = 9 # Default: Não contribuinte
+                if cli_db.indicador_ie:
+                    try:
+                        val_str = cli_db.indicador_ie.value if hasattr(cli_db.indicador_ie, 'value') else str(cli_db.indicador_ie)
+                        ind_ie = int(val_str)
+                    except:
+                        ind_ie = 9
+
+                # Ajustes inteligentes:
+                # 1. Se no cadastro a IE for 'ISENTO' / 'ISENTA' ou ind_ie for 2
+                if raw_ie.upper() in ['ISENTO', 'ISENTA'] or ind_ie == 2:
+                    ind_ie = 2
+                    ie_clean = None
+                # 2. Se houver dígitos de IE preenchidos no cadastro, força ind_ie = 1 (Contribuinte ICMS)
+                elif ie_clean:
+                    ind_ie = 1
+                else:
+                    ie_clean = None
+
+                # Em homologação, a Razão Social do destinatário deve ser fixa (Regra SEFAZ)
+                razao_social_cli = cli_db.nome_razao
+                if ambiente_homologacao:
+                    razao_social_cli = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
+
+                # --- PRÉ-VALIDAÇÃO E SANITIZAÇÃO DO CLIENTE (DESTINATÁRIO) ---
+                razao_social_clean = self._limpar_texto(razao_social_cli)
+                logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
+                numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero)
+                complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
+                bairro_clean = self._limpar_texto(pedido.endereco_bairro or cli_db.bairro)
+                municipio_clean = self._limpar_texto(pedido.endereco_cidade or cli_db.cidade)
+                cep_clean = self._limpar_formatacao(pedido.endereco_cep or cli_db.cep)
+                telefone_clean = self._limpar_formatacao(cli_db.telefone or cli_db.celular)
+                
+                erros_cliente = []
+                if not razao_social_clean:
+                    erros_cliente.append("Nome/Razão Social")
+                if not logradouro_clean:
+                    erros_cliente.append("Logradouro (Rua/Avenida)")
+                if not numero_clean:
+                    erros_cliente.append("Número (se não houver, preencha como 'S/N')")
+                if not bairro_clean:
+                    erros_cliente.append("Bairro")
+                if not municipio_clean:
+                    erros_cliente.append("Município/Cidade")
+                if not uf_cliente:
+                    erros_cliente.append("Estado (UF)")
+                if not cep_clean or len(cep_clean) != 8:
+                    erros_cliente.append("CEP válido (8 dígitos)")
+                if ind_ie == 1 and not ie_clean:
+                    erros_cliente.append("Inscrição Estadual (IE) válida para destinatário Contribuinte do ICMS")
+                    
+                if erros_cliente:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Erro ao emitir NFe: O cadastro do destinatário ou o endereço de entrega do pedido está incompleto. Por favor, preencha os seguintes campos obrigatórios: {', '.join(erros_cliente)}."
+                    )
+
+                cliente = Cliente(
+                    razao_social=razao_social_clean,
+                    tipo_documento=tipo_doc,
+                    email=self._limpar_texto(cli_db.email or ''),
+                    numero_documento=self._limpar_formatacao(cli_db.cpf_cnpj),
+                    indicador_ie=ind_ie,
+                    inscricao_estadual=ie_clean or '',
+                    endereco_logradouro=logradouro_clean,
+                    endereco_numero=numero_clean,
+                    endereco_complemento=complemento_clean,
+                    endereco_bairro=bairro_clean,
+                    endereco_municipio=municipio_clean,
+                    endereco_uf=uf_cliente,
+                    endereco_cep=cep_clean,
+                    endereco_pais=CODIGO_BRASIL,
+                    endereco_telefone=telefone_clean
+                )
 
             # --- NOTA FISCAL (CABEÇALHO) ---
             if is_development:
@@ -2387,6 +2477,17 @@ class NFeService:
                 fin_nfe = 2
                 nat_op = 'COMPLEMENTO'
                 tp_nf = 1 # 1=Saída
+            elif tipo_op_enum == RegraTipoOperacaoEnum.importacao:
+                fin_nfe = 1
+                nat_op = 'IMPORTACAO DE MERCADORIA'
+                tp_nf = 0 # 0=Entrada
+
+            if getattr(pedido, 'natureza_operacao', None) is not None:
+                try:
+                    if int(pedido.natureza_operacao) == 0:
+                        tp_nf = 0
+                except (TypeError, ValueError):
+                    pass
 
             # Lógica de Pagamento
             t_pag = '90' # Sem pagamento (default)
@@ -2727,6 +2828,53 @@ class NFeService:
             # Lista para guardar dados de DIFAL para injeção manual posterior
             difal_data_injection = {} 
             icms51_data_injection = {} 
+            di_data_injection = {}
+            ii_data_injection = {}
+
+            proc_importacao = None
+            proc_itens_by_prod = {}
+            if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
+                proc_importacao = getattr(pedido, 'processo_importacao', None)
+                if proc_importacao is None and hasattr(self.db, 'query'):
+                    proc_importacao = self.db.query(models.ProcessoImportacao).filter(
+                        models.ProcessoImportacao.id_empresa == self.id_empresa,
+                        models.ProcessoImportacao.id_pedido_nfe == pedido.id_sequencial
+                    ).first()
+                if proc_importacao is not None:
+                    for p_item in (getattr(proc_importacao, 'itens', None) or []):
+                        if getattr(p_item, 'id_produto', None) is not None:
+                            proc_itens_by_prod[int(p_item.id_produto)] = p_item
+
+                    # Injeta resumo aduaneiro em infCpl
+                    resumo_parts = []
+                    n_di_hdr = getattr(proc_importacao, 'numero_di', None)
+                    if n_di_hdr:
+                        resumo_parts.append(f"DI: {n_di_hdr}")
+                    d_reg = getattr(proc_importacao, 'data_registro', None)
+                    if d_reg:
+                        resumo_parts.append(f"Registro: {d_reg.strftime('%d/%m/%Y') if hasattr(d_reg, 'strftime') else d_reg}")
+                    loc_des = getattr(proc_importacao, 'local_desembaraco', None)
+                    uf_des = getattr(proc_importacao, 'uf_desembaraco', None)
+                    if loc_des or uf_des:
+                        resumo_parts.append(f"Desembaraco: {loc_des or ''}/{uf_des or ''}")
+                    cambio = getattr(proc_importacao, 'taxa_cambio', None)
+                    if cambio:
+                        resumo_parts.append(f"Cambio: {cambio}")
+                    tot_ii_hdr = safe_decimal(getattr(proc_importacao, 'total_ii', 0))
+                    tot_pis_hdr = safe_decimal(getattr(proc_importacao, 'total_pis', 0))
+                    tot_cof_hdr = safe_decimal(getattr(proc_importacao, 'total_cofins', 0))
+                    if tot_ii_hdr > 0:
+                        resumo_parts.append(f"II: R$ {tot_ii_hdr:.2f}")
+                    if tot_pis_hdr > 0:
+                        resumo_parts.append(f"PIS Imp: R$ {tot_pis_hdr:.2f}")
+                    if tot_cof_hdr > 0:
+                        resumo_parts.append(f"COFINS Imp: R$ {tot_cof_hdr:.2f}")
+                    if resumo_parts:
+                        resumo_txt = self._limpar_texto(" | ".join(resumo_parts))
+                        cur_inf = getattr(nota_fiscal, 'informacoes_complementares_interesse_contribuinte', '') or ''
+                        merged_inf = f"{cur_inf.strip()} - {resumo_txt}".strip(" -") if cur_inf else resumo_txt
+                        nota_fiscal.informacoes_complementares_interesse_contribuinte = merged_inf
+                        nota_fiscal.informacoes_complementares = merged_inf
             
             # [NOVO] Dicionários para Injeção da Reforma Tributária (IBS/CBS)
             ibscbs_data_injection = {}
@@ -3374,6 +3522,78 @@ class NFeService:
                 # ADICIONAR PRODUTO
                 gtin_val = produto_db.gtin if produto_db.gtin else 'SEM GTIN'
 
+                outras_despesas_item = safe_decimal(item.get('outras_despesas', 0))
+                if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
+                    proc_item = proc_itens_by_prod.get(int(prod_id)) if prod_id is not None else None
+                    if proc_item is None and proc_importacao is not None:
+                        proc_itens_list = getattr(proc_importacao, 'itens', None) or []
+                        if i < len(proc_itens_list):
+                            proc_item = proc_itens_list[i]
+
+                    item_cfop = self._limpar_formatacao(
+                        item.get('cfop') or (getattr(proc_item, 'cfop', None) if proc_item is not None else None) or ''
+                    )
+                    if item_cfop and item_cfop.startswith('3'):
+                        cfop = item_cfop
+                    elif not cfop or not str(cfop).startswith('3'):
+                        cfop = '3102'
+
+                    di_dict = item.get('di') or item.get('importacao') or {}
+                    if proc_item is not None:
+                        outras_desp_proc = safe_decimal(getattr(proc_item, 'rateio_despesas_aduaneiras', 0))
+                        if outras_desp_proc > 0:
+                            outras_despesas_item = outras_desp_proc
+
+                        ii_data_injection[itens_adicionados_count] = {
+                            'vBC': safe_decimal(getattr(proc_item, 'bc_ii', 0)),
+                            'vDespAdu': safe_decimal(getattr(proc_item, 'rateio_despesas_aduaneiras', 0)),
+                            'vII': safe_decimal(getattr(proc_item, 'valor_ii', 0)),
+                            'vIOF': safe_decimal(getattr(proc_item, 'valor_iof', 0)),
+                        }
+
+                        if not regra:
+                            val_ipi_proc = safe_decimal(getattr(proc_item, 'valor_ipi', 0))
+                            bc_ipi_proc = safe_decimal(getattr(proc_item, 'bc_ipi', 0))
+                            if val_ipi_proc > 0 or bc_ipi_proc > 0:
+                                kwargs_tributos.update({
+                                    'ipi_codigo_enquadramento': '00',
+                                    'ipi_classe_enquadramento': '999',
+                                    'ipi_valor_ipi': val_ipi_proc,
+                                    'ipi_aliquota': safe_decimal(item.get('ipi_aliquota') or getattr(produto_db, 'ipi_aliquota', 0)),
+                                    'ipi_valor_base_calculo': bc_ipi_proc,
+                                })
+
+                        if proc_importacao is not None and getattr(proc_importacao, 'numero_di', None):
+                            d_reg = getattr(proc_importacao, 'data_registro', None)
+                            d_des = getattr(proc_importacao, 'data_desembaraco', None)
+                            di_data_injection[itens_adicionados_count] = {
+                                'nDI': str(proc_importacao.numero_di),
+                                'dDI': d_reg.strftime('%Y-%m-%d') if hasattr(d_reg, 'strftime') else str(d_reg or ''),
+                                'xLocDesemb': self._limpar_texto(getattr(proc_importacao, 'local_desembaraco', None) or 'PARANAGUA', max_len=60),
+                                'UFDesemb': str(getattr(proc_importacao, 'uf_desembaraco', None) or uf_empresa).upper(),
+                                'dDesemb': d_des.strftime('%Y-%m-%d') if hasattr(d_des, 'strftime') else str(d_des or ''),
+                                'tpViaTransp': str(getattr(proc_importacao, 'via_transporte', None) or '1'),
+                                'vAFRMM': safe_decimal(getattr(proc_importacao, 'valor_afrmm', 0)),
+                                'tpIntermedio': str(getattr(proc_importacao, 'tipo_intermedio', None) or '1'),
+                                'CNPJ': self._limpar_formatacao(getattr(proc_importacao, 'cnpj_terceiro', None) or ''),
+                                'UFTerceiro': str(getattr(proc_importacao, 'uf_terceiro', None) or '').upper(),
+                                'cExportador': self._limpar_texto(getattr(proc_importacao, 'codigo_exportador', None) or 'EXP01', max_len=60),
+                                'adicoes': [{
+                                    'nAdicao': int(getattr(proc_item, 'n_adicao', 1) or 1),
+                                    'nSeqAdic': int(getattr(proc_item, 'n_seq_adic', 1) or 1),
+                                    'cFabricante': self._limpar_texto(getattr(proc_item, 'codigo_fabricante', None) or 'FAB01', max_len=60),
+                                    'nDraw': getattr(proc_item, 'numero_drawback', None),
+                                }],
+                            }
+                    elif di_dict:
+                        di_data_injection[itens_adicionados_count] = di_dict
+                        ii_data_injection[itens_adicionados_count] = {
+                            'vBC': safe_decimal(di_dict.get('vBC', valor_total)),
+                            'vDespAdu': safe_decimal(di_dict.get('vDespAdu', outras_despesas_item)),
+                            'vII': safe_decimal(di_dict.get('vII', 0)),
+                            'vIOF': safe_decimal(di_dict.get('vIOF', 0)),
+                        }
+
                 # Se for um complemento e a quantidade for zero, o valor do produto bruto no XML (vProd) deve ser 0.00
                 v_prod_xml = valor_total
                 if tipo_op_enum == RegraTipoOperacaoEnum.complemento and qtd == 0:
@@ -3398,6 +3618,7 @@ class NFeService:
                     informacoes_adicionais=self._limpar_texto(inf_prod_final),
                     total_frete=valor_frete_item,
                     desconto=valor_desconto_item,
+                    outras_despesas_acessorias=outras_despesas_item,
 
                     **kwargs_tributos
                 )
@@ -3651,6 +3872,17 @@ class NFeService:
             # [NOVO] INJEÇÃO DO DFeReferenciado POR ITEM (NT 2025.002 / RTC - Regra VC02-14)
             self._inject_dfe_referenciado(root, pedido, fin_nfe)
 
+            # [NOVO] INJEÇÕES DE IMPORTAÇÃO (EX dest, DI/adi, II, ICMSTot/vII + vNF)
+            if ex_dest_data:
+                self._inject_ex_dest(root, ex_dest_data)
+            if di_data_injection:
+                self._inject_di_tags(root, di_data_injection)
+            if ii_data_injection:
+                self._inject_ii_tags(root, ii_data_injection)
+            if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
+                total_ii_imp = sum((v.get('vII', Decimal('0.00')) for v in ii_data_injection.values()), Decimal('0.00'))
+                self._reconcile_icmstot_importacao(root, total_ii=total_ii_imp)
+
             # ==============================================================================
             # 1. INJEÇÃO DO vTotTrib (FIX CRÍTICO 685)
             # MOVIDO PARA ANTES DA SANITIZAÇÃO
@@ -3884,19 +4116,23 @@ class NFeService:
                         self.empresa.nfe_numero_sequencial = proximo_numero
                     
                     # --- EXECUTA INTEGRAÇÕES ---
-                    meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
-                        pedido, xml_str, pdf_b64
-                    )
+                    if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
+                        meli_res, intelipost_res, email_res = None, None, None
+                        situation_changed = False
+                    else:
+                        meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
+                            pedido, xml_str, pdf_b64
+                        )
 
-                    # Verifica se todas as integrações ativas passaram
-                    all_ok = (meli_res is None or meli_res.get("success")) and \
-                             (intelipost_res is None or intelipost_res.get("success")) and \
-                             (email_res is None or email_res.get("success"))
-                    
-                    situation_changed = False
-                    if all_ok:
-                        pedido.situacao = PedidoSituacaoEnum.expedicao
-                        situation_changed = True
+                        # Verifica se todas as integrações ativas passaram
+                        all_ok = (meli_res is None or meli_res.get("success")) and \
+                                 (intelipost_res is None or intelipost_res.get("success")) and \
+                                 (email_res is None or email_res.get("success"))
+                        
+                        situation_changed = False
+                        if all_ok:
+                            pedido.situacao = PedidoSituacaoEnum.expedicao
+                            situation_changed = True
                         
                     self.db.commit()
 
@@ -4628,6 +4864,209 @@ class NFeService:
 
         except Exception as e:
             print(f"Erro ao injetar DFeReferenciado: {e}")
+
+    def _inject_ex_dest(self, root, ex_dest_data: dict):
+        """
+        Reescreve o bloco <dest> para destinatário no exterior (UF=EX),
+        substituindo CPF/CNPJ por <idEstrangeiro>, removendo <CEP> e <IE>,
+        e garantindo cMun=9999999, UF=EX, cPais e xPais na ordem XSD 4.00.
+        """
+        ns_uri = "http://www.portalfiscal.inf.br/nfe"
+        dest_nodes = root.xpath('//*[local-name()="infNFe"]/*[local-name()="dest"]')
+        if not dest_nodes:
+            return
+        dest = dest_nodes[0]
+        for child in list(dest):
+            dest.remove(child)
+
+        etree.SubElement(dest, f"{{{ns_uri}}}idEstrangeiro").text = ex_dest_data.get('idEstrangeiro') or ''
+        if ex_dest_data.get('xNome'):
+            etree.SubElement(dest, f"{{{ns_uri}}}xNome").text = ex_dest_data['xNome']
+
+        ender = etree.SubElement(dest, f"{{{ns_uri}}}enderDest")
+        etree.SubElement(ender, f"{{{ns_uri}}}xLgr").text = ex_dest_data.get('xLgr') or ''
+        etree.SubElement(ender, f"{{{ns_uri}}}nro").text = ex_dest_data.get('nro') or 'S/N'
+        if ex_dest_data.get('xCpl'):
+            etree.SubElement(ender, f"{{{ns_uri}}}xCpl").text = ex_dest_data['xCpl']
+        etree.SubElement(ender, f"{{{ns_uri}}}xBairro").text = ex_dest_data.get('xBairro') or 'EXTERIOR'
+        etree.SubElement(ender, f"{{{ns_uri}}}cMun").text = ex_dest_data.get('cMun') or '9999999'
+        etree.SubElement(ender, f"{{{ns_uri}}}xMun").text = ex_dest_data.get('xMun') or 'EXTERIOR'
+        etree.SubElement(ender, f"{{{ns_uri}}}UF").text = 'EX'
+        etree.SubElement(ender, f"{{{ns_uri}}}cPais").text = str(ex_dest_data.get('cPais') or '')
+        etree.SubElement(ender, f"{{{ns_uri}}}xPais").text = ex_dest_data.get('xPais') or 'EXTERIOR'
+        if ex_dest_data.get('fone'):
+            etree.SubElement(ender, f"{{{ns_uri}}}fone").text = ex_dest_data['fone']
+
+        etree.SubElement(dest, f"{{{ns_uri}}}indIEDest").text = '9'
+        if ex_dest_data.get('email'):
+            etree.SubElement(dest, f"{{{ns_uri}}}email").text = ex_dest_data['email']
+
+    def _inject_di_tags(self, root, di_data_by_item: dict):
+        """
+        Injeta <DI><adi> dentro de <det>/<prod> na posição estrita do XSD 4.00
+        (logo após <indTot> e antes de <detExport>, <xPed>, <nItemPed>, <nFCI>, <comb>).
+        """
+        ns_uri = "http://www.portalfiscal.inf.br/nfe"
+        dets = root.xpath('//*[local-name()="det"]')
+        for idx, det in enumerate(dets, start=1):
+            n_item = int(det.get('nItem') or idx)
+            di_info = di_data_by_item.get(n_item) or di_data_by_item.get(idx)
+            if not di_info:
+                continue
+
+            prod_nodes = [c for c in det if etree.QName(c).localname == 'prod']
+            if not prod_nodes:
+                continue
+            prod = prod_nodes[0]
+
+            # Remove <DI> existente para evitar duplicação
+            for old_di in [c for c in prod if etree.QName(c).localname == 'DI']:
+                prod.remove(old_di)
+
+            di_el = etree.Element(f"{{{ns_uri}}}DI")
+            etree.SubElement(di_el, f"{{{ns_uri}}}nDI").text = str(di_info.get('nDI', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}dDI").text = str(di_info.get('dDI', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}xLocDesemb").text = str(di_info.get('xLocDesemb', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}UFDesemb").text = str(di_info.get('UFDesemb', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}dDesemb").text = str(di_info.get('dDesemb', ''))
+            tp_via = str(di_info.get('tpViaTransp', '1'))
+            etree.SubElement(di_el, f"{{{ns_uri}}}tpViaTransp").text = tp_via
+
+            v_afrmm = Decimal(str(di_info.get('vAFRMM', '0') or '0'))
+            if v_afrmm > 0 or tp_via == '1':
+                etree.SubElement(di_el, f"{{{ns_uri}}}vAFRMM").text = f"{v_afrmm:.2f}"
+
+            tp_inter = str(di_info.get('tpIntermedio', '1'))
+            etree.SubElement(di_el, f"{{{ns_uri}}}tpIntermedio").text = tp_inter
+            if tp_inter in ('2', '3'):
+                if di_info.get('CNPJ'):
+                    etree.SubElement(di_el, f"{{{ns_uri}}}CNPJ").text = str(di_info['CNPJ'])
+                if di_info.get('UFTerceiro'):
+                    etree.SubElement(di_el, f"{{{ns_uri}}}UFTerceiro").text = str(di_info['UFTerceiro'])
+
+            etree.SubElement(di_el, f"{{{ns_uri}}}cExportador").text = str(di_info.get('cExportador', ''))
+
+            for adi_info in (di_info.get('adicoes') or []):
+                adi_el = etree.SubElement(di_el, f"{{{ns_uri}}}adi")
+                etree.SubElement(adi_el, f"{{{ns_uri}}}nAdicao").text = str(adi_info.get('nAdicao', 1))
+                etree.SubElement(adi_el, f"{{{ns_uri}}}nSeqAdic").text = str(adi_info.get('nSeqAdic', 1))
+                etree.SubElement(adi_el, f"{{{ns_uri}}}cFabricante").text = str(adi_info.get('cFabricante', ''))
+                v_desc_di = Decimal(str(adi_info.get('vDescDI', '0') or '0'))
+                if v_desc_di > 0:
+                    etree.SubElement(adi_el, f"{{{ns_uri}}}vDescDI").text = f"{v_desc_di:.2f}"
+                if adi_info.get('nDraw'):
+                    etree.SubElement(adi_el, f"{{{ns_uri}}}nDraw").text = str(adi_info['nDraw'])
+
+            # Posiciona imediatamente após <indTot>
+            insert_pos = len(prod)
+            for pos, child in enumerate(prod):
+                if etree.QName(child).localname == 'indTot':
+                    insert_pos = pos + 1
+                    break
+            prod.insert(insert_pos, di_el)
+
+    def _inject_ii_tags(self, root, ii_data_by_item: dict):
+        """
+        Injeta <II> dentro de <det>/<imposto> na ordem estrita do XSD 4.00:
+        após <IPI> (ou <ICMS>) e antes de <PIS>.
+        """
+        ns_uri = "http://www.portalfiscal.inf.br/nfe"
+        dets = root.xpath('//*[local-name()="det"]')
+        for idx, det in enumerate(dets, start=1):
+            n_item = int(det.get('nItem') or idx)
+            ii_info = ii_data_by_item.get(n_item) or ii_data_by_item.get(idx)
+            if not ii_info:
+                continue
+
+            imp_nodes = [c for c in det if etree.QName(c).localname == 'imposto']
+            if not imp_nodes:
+                continue
+            imp = imp_nodes[0]
+
+            for old_ii in [c for c in imp if etree.QName(c).localname == 'II']:
+                imp.remove(old_ii)
+
+            ii_el = etree.Element(f"{{{ns_uri}}}II")
+            etree.SubElement(ii_el, f"{{{ns_uri}}}vBC").text = f"{Decimal(str(ii_info.get('vBC', 0))):.2f}"
+            etree.SubElement(ii_el, f"{{{ns_uri}}}vDespAdu").text = f"{Decimal(str(ii_info.get('vDespAdu', 0))):.2f}"
+            etree.SubElement(ii_el, f"{{{ns_uri}}}vII").text = f"{Decimal(str(ii_info.get('vII', 0))):.2f}"
+            etree.SubElement(ii_el, f"{{{ns_uri}}}vIOF").text = f"{Decimal(str(ii_info.get('vIOF', 0))):.2f}"
+
+            # Ordem XSD: vTotTrib, ICMS, IPI, II, ISSQN, PIS, COFINS...
+            insert_pos = None
+            for pos, child in enumerate(imp):
+                lname = etree.QName(child).localname
+                if lname in ('ISSQN', 'PIS', 'PISST', 'COFINS', 'COFINSST', 'ICMSUFDest', 'IBSCBS'):
+                    insert_pos = pos
+                    break
+            if insert_pos is None:
+                imp.append(ii_el)
+            else:
+                imp.insert(insert_pos, ii_el)
+
+    def _reconcile_icmstot_importacao(self, root, total_ii: Decimal = Decimal('0.00')):
+        """
+        Garante <vII> em <ICMSTot> na posição XSD (após <vDesc> e antes de <vIPI>)
+        e recalcula <vNF> pela equação oficial SEFAZ (evita Rejeição 610).
+        """
+        ns_uri = "http://www.portalfiscal.inf.br/nfe"
+        icms_tot_nodes = root.xpath('//*[local-name()="total"]/*[local-name()="ICMSTot"]')
+        if not icms_tot_nodes:
+            return
+        tot = icms_tot_nodes[0]
+
+        def _get_dec(tag_name: str) -> Decimal:
+            for c in tot:
+                if etree.QName(c).localname == tag_name and c.text:
+                    return Decimal(c.text)
+            return Decimal('0.00')
+
+        # Garante ou atualiza <vII>
+        v_ii_node = None
+        for c in tot:
+            if etree.QName(c).localname == 'vII':
+                v_ii_node = c
+                break
+        if v_ii_node is None:
+            v_ii_node = etree.Element(f"{{{ns_uri}}}vII")
+            insert_pos = len(tot)
+            for pos, child in enumerate(tot):
+                if etree.QName(child).localname == 'vDesc':
+                    insert_pos = pos + 1
+                    break
+            tot.insert(insert_pos, v_ii_node)
+        v_ii_node.text = f"{Decimal(str(total_ii)):.2f}"
+
+        v_nf = (
+            _get_dec('vProd')
+            - _get_dec('vDesc')
+            - _get_dec('vICMSDeson')
+            + _get_dec('vST')
+            + _get_dec('vFCPST')
+            + _get_dec('vFrete')
+            + _get_dec('vSeg')
+            + _get_dec('vOutro')
+            + _get_dec('vII')
+            + _get_dec('vIPI')
+            + _get_dec('vServ')
+        ).quantize(Decimal('0.01'))
+
+        v_nf_node = None
+        for c in tot:
+            if etree.QName(c).localname == 'vNF':
+                v_nf_node = c
+                break
+        if v_nf_node is None:
+            v_nf_node = etree.SubElement(tot, f"{{{ns_uri}}}vNF")
+        v_nf_node.text = f"{v_nf:.2f}"
+
+        # Sincroniza <vPag> se houver pagamento único diferente de 90 (Sem pagamento)
+        det_pags = root.xpath('//*[local-name()="pag"]/*[local-name()="detPag"]')
+        if len(det_pags) == 1:
+            t_pag_node = next((c for c in det_pags[0] if etree.QName(c).localname == 'tPag'), None)
+            v_pag_node = next((c for c in det_pags[0] if etree.QName(c).localname == 'vPag'), None)
+            if t_pag_node is not None and v_pag_node is not None and (t_pag_node.text or '').strip() != '90':
+                v_pag_node.text = f"{v_nf:.2f}"
 
     def _executar_integracoes_faturamento(self, pedido: models.Pedido, xml_str: str, pdf_b64: str) -> Tuple[dict, dict, dict]:
         """
