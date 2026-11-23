@@ -403,3 +403,270 @@ def test_make_request_proactive_refresh_handles_naive_datetime():
     assert shops == []
     mock_get.assert_called_once()
     assert cfg.access_token == "proactive_tok"
+
+
+def test_list_orders_calls_v202309_search_normalizes_and_detects_duplicates():
+    cfg = _make_config(
+        shop_cipher="cipher_1",
+        filtros_padrao=None,
+    )
+    db = MagicMock()
+
+    # Sequência de db.query():
+    # 1) TiktokConfiguracao (no __init__)
+    # 2) Pedido (batch duplicate check)
+    cfg_query = MagicMock()
+    cfg_query.filter.return_value.first.return_value = cfg
+
+    dup_rows = [
+        SimpleNamespace(tiktok_order_id="TT-100", observacao=None),
+        SimpleNamespace(tiktok_order_id=None, observacao="Pedido importado do Tiktok Shop. ID Tiktok: TT-200"),
+    ]
+    dup_query = MagicMock()
+    dup_query.filter.return_value.all.return_value = dup_rows
+
+    db.query.side_effect = [cfg_query, dup_query]
+
+    svc = TiktokService(db, id_empresa=1)
+
+    search_resp = MagicMock()
+    search_resp.status_code = 200
+    search_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "orders": [
+                {
+                    "id": "TT-100",
+                    "status": "AWAITING_SHIPMENT",
+                    "create_time": 1700000000,
+                    "payment": {"total_amount": "149.90"},
+                    "payment_method_name": "PIX",
+                    "buyer_email": "a@example.com",
+                },
+                {
+                    "id": "TT-200",
+                    "status": "COMPLETED",
+                    "create_time": "2026-11-20T10:00:00Z",
+                    "payment": {"total_amount": "80.00"},
+                    "payment_method_name": "Credit Card",
+                    "buyer_email": "b@example.com",
+                },
+                {
+                    "id": "TT-300",
+                    "status": "UNPAID",
+                    "create_time": 1700000500,
+                    "payment": {"total_amount": "55.50"},
+                },
+            ]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=search_resp) as mock_req:
+        result = svc.list_orders(limit=10, offset=0)
+
+    mock_req.assert_called_once()
+    req_kwargs = mock_req.call_args.kwargs
+    assert req_kwargs["method"] == "POST"
+    assert req_kwargs["url"].endswith("/order/202309/orders/search")
+    assert req_kwargs["params"]["page_size"] == 50
+
+    assert result["total_count"] == 3
+    items = result["items"]
+    assert items[0]["id"] == "TT-100"
+    assert items[0]["order_id"] == "TT-100"
+    assert items[0]["payment_amount"] == 149.90
+    assert items[0]["total_amount"] == 149.90
+    assert items[0]["order_status"] == "AWAITING_SHIPMENT"
+    assert items[0]["create_time"] == datetime.fromtimestamp(1700000000, tz=timezone.utc).isoformat()
+    assert items[0]["ja_importado"] is True
+
+    assert items[1]["id"] == "TT-200"
+    assert items[1]["create_time"] == "2026-11-20T10:00:00Z"
+    assert items[1]["ja_importado"] is True
+
+    assert items[2]["id"] == "TT-300"
+    assert items[2]["payment_amount"] == 55.50
+    assert items[2]["ja_importado"] is False
+
+    status_filter = next(f for f in result["extra"]["available_filters"] if f["value"] == "order_status")
+    status_values = {opt["value"] for opt in status_filter["options"]}
+    assert {"UNPAID", "AWAITING_SHIPMENT", "AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"}.issubset(status_values)
+
+
+def test_import_order_handles_missing_email_and_masked_address_and_populates_tiktok_fields():
+    cfg = _make_config(
+        shop_cipher="cipher_1",
+        vendedor_padrao_id=5,
+        situacao_pedido_inicial="orcamento",
+    )
+    db = MagicMock()
+
+    cfg_query = MagicMock()
+    cfg_query.filter.return_value.first.return_value = cfg
+
+    # Ordem das queries em import_order:
+    # 1) Pedido duplicado -> None
+    # 2) Produto por SKU -> None (cria produto)
+    dup_pedido_query = MagicMock()
+    dup_pedido_query.filter.return_value.first.return_value = None
+
+    prod_query = MagicMock()
+    prod_query.filter.return_value.first.return_value = None
+
+    db.query.side_effect = [cfg_query, dup_pedido_query, prod_query]
+
+    def _refresh_side_effect(obj):
+        if getattr(obj, "id", None) is None:
+            obj.id = 99
+        if isinstance(obj, models.Cadastro):
+            obj.id_sequencial = 12
+        if isinstance(obj, models.Produto):
+            obj.id_sequencial = 34
+
+    db.refresh.side_effect = _refresh_side_effect
+
+    svc = TiktokService(db, id_empresa=1)
+
+    detail_resp = MagicMock()
+    detail_resp.status_code = 200
+    detail_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "orders": [
+                {
+                    "id": "TT-999",
+                    "status": "AWAITING_SHIPMENT",
+                    "buyer_email": None,
+                    "line_items": [
+                        {
+                            "seller_sku": "SKU-REAL-1",
+                            "product_name": "Camiseta TikTok",
+                            "sale_price": "99.90",
+                        }
+                    ],
+                    "payment": {
+                        "total_amount": "115.90",
+                        "shipping_fee": "16.00",
+                    },
+                    "recipient_address": {
+                        "name": None,
+                        "postal_code": "01001-000",
+                        "address_line1": "****",
+                        "region_info": [
+                            {"address_level_name": "STATE", "address_name": "SP"},
+                            {"address_level_name": "CITY", "address_name": "São Paulo"},
+                        ],
+                    },
+                }
+            ]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=detail_resp) as mock_req:
+        pedido, produtos_criados = svc.import_order("TT-999")
+
+    mock_req.assert_called_once()
+    req_kwargs = mock_req.call_args.kwargs
+    assert req_kwargs["method"] == "GET"
+    assert req_kwargs["url"].endswith("/order/202309/orders")
+    assert req_kwargs["params"]["ids"] == "TT-999"
+
+    assert produtos_criados == ["SKU-REAL-1"]
+    assert pedido.tiktok_order_id == "TT-999"
+    assert pedido.tiktok_order_status == "AWAITING_SHIPMENT"
+    assert isinstance(pedido.tiktok_historico, list)
+    assert len(pedido.tiktok_historico) == 1
+    assert pedido.tiktok_historico[0]["evento"] == "IMPORTACAO"
+    assert pedido.tiktok_historico[0]["status"] == "AWAITING_SHIPMENT"
+    assert pedido.total == 115.90
+    assert pedido.valor_frete == 16.00
+    assert pedido.endereco_cidade == "São Paulo"
+    assert pedido.endereco_estado == "SP"
+    assert "ID Tiktok: TT-999" in pedido.observacao
+
+
+def test_verify_webhook_signature():
+    app_key = "key_abc"
+    app_secret = "secret_xyz"
+    raw_body = b'{"type":1,"shop_id":"123"}'
+    expected = hmac.new(
+        app_secret.encode("utf-8"),
+        (app_key + raw_body.decode("utf-8")).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    assert TiktokService.verify_webhook_signature(app_key, app_secret, raw_body, expected) is True
+    assert TiktokService.verify_webhook_signature(app_key, app_secret, raw_body, expected.upper()) is True
+    assert TiktokService.verify_webhook_signature(app_key, app_secret, raw_body, "invalid_sig") is False
+    assert TiktokService.verify_webhook_signature(app_key, app_secret, raw_body, "") is False
+
+
+def test_process_webhook_updates_status_deduplicates_and_rejects_invalid_signature():
+    cfg = _make_config(
+        id_empresa=1,
+        shop_id="shop_555",
+        app_key="key_555",
+        app_secret="sec_555",
+    )
+    pedido = SimpleNamespace(
+        id=10,
+        id_empresa=1,
+        tiktok_order_id="TT-555",
+        tiktok_order_status="AWAITING_SHIPMENT",
+        tiktok_historico=[{"evento": "IMPORTACAO", "status": "AWAITING_SHIPMENT"}],
+    )
+
+    payload = {
+        "type": 1,
+        "tts_notification_id": "notif_001",
+        "shop_id": "shop_555",
+        "timestamp": 1700001234,
+        "data": {
+            "order_id": "TT-555",
+            "order_status": "IN_TRANSIT",
+        },
+    }
+    raw_body = json.dumps(payload).encode("utf-8")
+    valid_sig = hmac.new(
+        cfg.app_secret.encode("utf-8"),
+        (cfg.app_key + raw_body.decode("utf-8")).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    # 1) Assinatura inválida -> 401
+    db_invalid = MagicMock()
+    cfg_q_invalid = MagicMock()
+    cfg_q_invalid.filter.return_value.first.return_value = cfg
+    db_invalid.query.return_value = cfg_q_invalid
+
+    with pytest.raises(HTTPException) as exc_info:
+        TiktokService.process_webhook(db_invalid, raw_body, "bad_sig")
+    assert exc_info.value.status_code == 401
+
+    # 2) Assinatura válida -> atualiza status e histórico
+    db_valid = MagicMock()
+    cfg_q = MagicMock()
+    cfg_q.filter.return_value.first.return_value = cfg
+    ped_q = MagicMock()
+    ped_q.filter.return_value.first.return_value = pedido
+    db_valid.query.side_effect = [cfg_q, ped_q]
+
+    res1 = TiktokService.process_webhook(db_valid, raw_body, valid_sig)
+    assert res1 == {"status": "ok", "tts_notification_id": "notif_001"}
+    assert pedido.tiktok_order_status == "IN_TRANSIT"
+    assert len(pedido.tiktok_historico) == 2
+    assert pedido.tiktok_historico[1]["tts_notification_id"] == "notif_001"
+    db_valid.commit.assert_called_once()
+
+    # 3) Mesmo tts_notification_id -> duplicado ignorado
+    db_dup = MagicMock()
+    cfg_q2 = MagicMock()
+    cfg_q2.filter.return_value.first.return_value = cfg
+    ped_q2 = MagicMock()
+    ped_q2.filter.return_value.first.return_value = pedido
+    db_dup.query.side_effect = [cfg_q2, ped_q2]
+
+    res2 = TiktokService.process_webhook(db_dup, raw_body, valid_sig)
+    assert res2 == {"status": "duplicate", "tts_notification_id": "notif_001"}
+    assert len(pedido.tiktok_historico) == 2
+    db_dup.commit.assert_not_called()
