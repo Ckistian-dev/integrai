@@ -13,7 +13,6 @@ import {
   AlertTriangle,
   Loader2,
   X,
-  CheckCircle2,
   Package,
   Landmark,
 } from 'lucide-react';
@@ -447,7 +446,7 @@ const ImportacoesList = () => {
             leaveFrom="opacity-100"
             leaveTo="opacity-0"
           >
-            <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-xs" />
+            <div className="fixed inset-0 bg-gray-900/40 backdrop-blur-sm" />
           </Transition.Child>
 
           <div className="fixed inset-0 overflow-y-auto">

@@ -81,7 +81,7 @@ const Step3AdicoesItens = ({
 
   const addItem = () => {
     const defaultAdic = adicoes[0]?.n_adicao || 1;
-    const nextSeq = itens.length + 1;
+    const nextSeq = Math.max(...itens.map((i) => Number(i.n_seq_adic || 0)), 0) + 1;
     setProcesso((prev) => ({
       ...prev,
       itens: [
@@ -325,7 +325,7 @@ const Step3AdicoesItens = ({
                         disabled={isReadOnly}
                         value={it.ncm || ''}
                         onChange={(e) => updateItem(idx, 'ncm', e.target.value)}
-                        className="w-22 rounded border border-gray-300 px-1.5 py-1 font-mono disabled:bg-gray-100"
+                        className="w-24 rounded border border-gray-300 px-1.5 py-1 font-mono disabled:bg-gray-100"
                       />
                     </td>
                     <td className="px-2 py-1.5">

@@ -27,7 +27,7 @@ const STEPS = [
   { id: 5, title: 'Integração & Emissão', icon: FileCheck2 },
 ];
 
-const INITIAL_PROCESSO = {
+const createInitialProcesso = () => ({
   numero_processo: `IMP-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
   modalidade: 'DI',
   status: 'rascunho',
@@ -57,7 +57,7 @@ const INITIAL_PROCESSO = {
   observacoes: '',
   adicoes: [],
   itens: [],
-};
+});
 
 const formatBRL = (val) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(val || 0));
@@ -68,7 +68,7 @@ const ImportacaoWizard = () => {
   const isNew = !id || id === 'new';
 
   const [currentStep, setCurrentStep] = useState(1);
-  const [processo, setProcesso] = useState(INITIAL_PROCESSO);
+  const [processo, setProcesso] = useState(() => createInitialProcesso());
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
 
@@ -116,7 +116,7 @@ const ImportacaoWizard = () => {
     if (!isNew) {
       loadProcesso(id);
     } else {
-      setProcesso(INITIAL_PROCESSO);
+      setProcesso(createInitialProcesso());
       setLoading(false);
     }
   }, [id, isNew, loadProcesso]);
@@ -283,7 +283,7 @@ const ImportacaoWizard = () => {
                 onClick={() => handleGoToStep(step.id)}
                 className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border text-left transition-all ${
                   isActive
-                    ? 'bg-teal-50 border-teal-500 text-teal-900 shadow-xs'
+                    ? 'bg-teal-50 border-teal-500 text-teal-900 shadow-sm'
                     : isDone
                     ? 'bg-white border-emerald-200 text-gray-700 hover:bg-emerald-50/40'
                     : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50'

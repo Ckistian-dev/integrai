@@ -215,7 +215,7 @@ const Step5IntegracaoEmissao = ({
               <button
                 type="button"
                 onClick={handleDownloadDanfe}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 shadow-xs"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 shadow-sm"
               >
                 <FileText className="w-4 h-4" />
                 Baixar DANFE (PDF)

@@ -184,7 +184,7 @@ const Step1OrigemCapa = ({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-teal-700 bg-white border border-teal-300 rounded-lg hover:bg-teal-50 shadow-2xs"
+              className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-teal-700 bg-white border border-teal-300 rounded-lg hover:bg-teal-50 shadow-sm"
             >
               <FileCode2 className="w-4 h-4" />
               Selecionar Arquivo (.xml / .json)
