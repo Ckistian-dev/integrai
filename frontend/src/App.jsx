@@ -13,6 +13,7 @@ import PermissionRoute from './components/layout/PermissionRoute';
 import MeliCallback from './pages/MeliCallback';
 import ShopeeCallback from './pages/ShopeeCallback';
 import TiktokCallback from './pages/TiktokCallback';
+import PrivacyPolicy from './pages/PrivacyPolicy';
 import ImportacoesList from './pages/importacoes/ImportacoesList';
 import ImportacaoWizard from './pages/importacoes/ImportacaoWizard';
 import { useAuth } from './contexts/AuthContext';
@@ -55,8 +56,10 @@ function App() {
     <>
       <ToastContainer autoClose={3000} />
       <Routes>
-        {/* Rota Pública */}
+        {/* Rotas Públicas */}
         <Route path="/login" element={<Login />} />
+        <Route path="/privacidade" element={<PrivacyPolicy />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicy />} />
 
         {/* Rotas Protegidas dentro do Layout Principal */}
         <Route

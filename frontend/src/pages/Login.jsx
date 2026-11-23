@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { User, Lock, ArrowRight } from 'lucide-react';
 
@@ -225,6 +226,10 @@ const Login = () => {
               className="mt-12 text-center text-xs text-gray-400"
             >
               Desenvolvido por <span className="font-bold text-teal-700">CJS Soluções</span>
+              {' • '}
+              <Link to="/privacidade" className="underline hover:text-teal-700 transition-colors">
+                Política de Privacidade
+              </Link>
             </motion.p>
           </div>
         </div>
