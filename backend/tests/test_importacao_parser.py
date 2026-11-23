@@ -276,6 +276,8 @@ class TestImportacaoParser(unittest.TestCase):
         self.assertEqual(parsed.frete_total, Decimal("850.00"))
         self.assertEqual(parsed.seguro_total, Decimal("45.50"))
         self.assertEqual(parsed.valor_afrmm, Decimal("0.00"))
+        self.assertEqual(parsed.valor_fob_total, Decimal("3005.00"))
+        self.assertEqual(parsed.valor_aduaneiro_total, Decimal("23988.075000"))
 
         self.assertEqual(len(parsed.itens), 2)
         i1, i2 = parsed.itens
@@ -309,6 +311,8 @@ class TestImportacaoParser(unittest.TestCase):
         self.assertEqual(parsed.valor_afrmm, Decimal("320.00"))
         self.assertEqual(parsed.frete_total, Decimal("1100.00"))
         self.assertEqual(parsed.seguro_total, Decimal("75.00"))
+        self.assertEqual(parsed.valor_fob_total, Decimal("450.00"))
+        self.assertEqual(parsed.valor_aduaneiro_total, Decimal("8775.00"))
         self.assertEqual(len(parsed.itens), 1)
         self.assertEqual(parsed.itens[0].ncm, "73181500")
         self.assertEqual(parsed.itens[0].quantidade, Decimal("1000.0000"))

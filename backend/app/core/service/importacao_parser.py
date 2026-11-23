@@ -426,6 +426,29 @@ def _build_adicoes_from_items(
     return adicoes
 
 
+def _resolve_duimp_totals(
+    *,
+    adicoes: list[ParsedImportacaoAdicaoDTO],
+    frete_total: Decimal,
+    seguro_total: Decimal,
+    taxa_cambio: Optional[Decimal],
+    explicit_fob: Any,
+    explicit_aduaneiro: Any,
+) -> tuple[Decimal, Decimal]:
+    """Compute DUIMP FOB and customs (aduaneiro) totals from explicit values or item sums."""
+    valor_fob_total = (
+        _parse_decimal(explicit_fob)
+        if explicit_fob is not None
+        else sum((a.valor_fob_moeda for a in adicoes), Decimal("0"))
+    )
+    if explicit_aduaneiro is not None:
+        valor_aduaneiro_total = _parse_decimal(explicit_aduaneiro)
+    else:
+        cif_moeda = valor_fob_total + frete_total + seguro_total
+        valor_aduaneiro_total = cif_moeda * taxa_cambio if taxa_cambio is not None else cif_moeda
+    return valor_fob_total, valor_aduaneiro_total
+
+
 def _parse_duimp_json(raw_bytes: bytes) -> ParsedImportacaoDTO:
     """Parse a Portal Único DUIMP JSON payload."""
     try:
@@ -524,6 +547,21 @@ def _parse_duimp_json(raw_bytes: bytes) -> ParsedImportacaoDTO:
 
     adicoes = _build_adicoes_from_items(itens, moeda)
     peso_total = sum((i.peso_liquido for i in itens), Decimal("0"))
+    frete_total = _parse_decimal(valores.get("frete") or data.get("frete"))
+    seguro_total = _parse_decimal(valores.get("seguro") or data.get("seguro"))
+    valor_fob_total, valor_aduaneiro_total = _resolve_duimp_totals(
+        adicoes=adicoes,
+        frete_total=frete_total,
+        seguro_total=seguro_total,
+        taxa_cambio=taxa_cambio,
+        explicit_fob=valores.get("fob")
+        or valores.get("valorFob")
+        or valores.get("valorFobMoeda")
+        or data.get("valorFobTotal"),
+        explicit_aduaneiro=valores.get("valorAduaneiro")
+        or valores.get("aduaneiro")
+        or data.get("valorAduaneiroTotal"),
+    )
 
     return ParsedImportacaoDTO(
         modalidade="DUIMP",
@@ -535,8 +573,10 @@ def _parse_duimp_json(raw_bytes: bytes) -> ParsedImportacaoDTO:
         moeda=moeda,
         taxa_cambio=taxa_cambio,
         valor_afrmm=_parse_decimal(valores.get("afrmm") or data.get("valorAFRMM")),
-        frete_total=_parse_decimal(valores.get("frete") or data.get("frete")),
-        seguro_total=_parse_decimal(valores.get("seguro") or data.get("seguro")),
+        frete_total=frete_total,
+        seguro_total=seguro_total,
+        valor_fob_total=valor_fob_total,
+        valor_aduaneiro_total=valor_aduaneiro_total,
         peso_liquido_total=peso_total,
         adicoes=adicoes,
         itens=itens,
@@ -591,6 +631,18 @@ def _parse_duimp_xml(raw_bytes: bytes) -> ParsedImportacaoDTO:
 
     adicoes = _build_adicoes_from_items(itens, moeda)
     peso_total = sum((i.peso_liquido for i in itens), Decimal("0"))
+    frete_total = _parse_decimal(_get_text(valores, "frete") or _get_text(root, "frete"))
+    seguro_total = _parse_decimal(_get_text(valores, "seguro") or _get_text(root, "seguro"))
+    valor_fob_total, valor_aduaneiro_total = _resolve_duimp_totals(
+        adicoes=adicoes,
+        frete_total=frete_total,
+        seguro_total=seguro_total,
+        taxa_cambio=taxa_cambio,
+        explicit_fob=_get_text(valores, "fob", "valorFob", "valorFobMoeda")
+        or _get_text(root, "valorFobTotal"),
+        explicit_aduaneiro=_get_text(valores, "valorAduaneiro", "aduaneiro")
+        or _get_text(root, "valorAduaneiroTotal"),
+    )
 
     return ParsedImportacaoDTO(
         modalidade="DUIMP",
@@ -602,8 +654,10 @@ def _parse_duimp_xml(raw_bytes: bytes) -> ParsedImportacaoDTO:
         moeda=moeda,
         taxa_cambio=taxa_cambio,
         valor_afrmm=_parse_decimal(_get_text(valores, "afrmm") or _get_text(root, "valorAFRMM")),
-        frete_total=_parse_decimal(_get_text(valores, "frete") or _get_text(root, "frete")),
-        seguro_total=_parse_decimal(_get_text(valores, "seguro") or _get_text(root, "seguro")),
+        frete_total=frete_total,
+        seguro_total=seguro_total,
+        valor_fob_total=valor_fob_total,
+        valor_aduaneiro_total=valor_aduaneiro_total,
         peso_liquido_total=peso_total,
         adicoes=adicoes,
         itens=itens,
