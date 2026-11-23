@@ -1429,8 +1429,11 @@ class ProcessoImportacaoAdicaoUpdate(BaseModel):
 
 
 class ProcessoImportacaoAdicao(ProcessoImportacaoAdicaoBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     id_empresa: int
+    id_sequencial: Optional[int] = None
     id_processo: int
     criado_em: Optional[datetime] = None
     atualizado_em: Optional[datetime] = None
@@ -1516,8 +1519,11 @@ class ProcessoImportacaoItemUpdate(BaseModel):
 
 
 class ProcessoImportacaoItem(ProcessoImportacaoItemBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     id_empresa: int
+    id_sequencial: Optional[int] = None
     id_processo: int
     criado_em: Optional[datetime] = None
     atualizado_em: Optional[datetime] = None
@@ -1591,8 +1597,11 @@ class ProcessoImportacaoUpdate(BaseModel):
 
 
 class ProcessoImportacao(ProcessoImportacaoBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     id_empresa: int
+    id_sequencial: Optional[int] = None
     total_fob_moeda: Decimal = Decimal("0")
     total_fob_brl: Decimal = Decimal("0")
     total_valor_aduaneiro: Decimal = Decimal("0")
