@@ -670,3 +670,175 @@ def test_process_webhook_updates_status_deduplicates_and_rejects_invalid_signatu
     assert res2 == {"status": "duplicate", "tts_notification_id": "notif_001"}
     assert len(pedido.tiktok_historico) == 2
     db_dup.commit.assert_not_called()
+
+
+def _make_endpoint_test_client(mock_db, user_empresa_id=1):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1.endpoints import tiktok as tiktok_ep
+    from app.core.db.database import get_db
+    from app.api.dependencies import get_current_active_user
+
+    app = FastAPI()
+    app.include_router(tiktok_ep.router)
+    app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
+        id=1, id_empresa=user_empresa_id
+    )
+    try:
+        return TestClient(app)
+    except TypeError:
+        import asyncio
+        from httpx import ASGITransport, AsyncClient
+
+        class _CompatClient:
+            def post(self, url, **kwargs):
+                async def _call():
+                    async with AsyncClient(
+                        transport=ASGITransport(app=app), base_url="http://testserver"
+                    ) as ac:
+                        return await ac.post(url, **kwargs)
+
+                return asyncio.run(_call())
+
+        return _CompatClient()
+
+
+def test_endpoint_tiktok_webhook_401_and_200():
+    cfg = _make_config(
+        id_empresa=1,
+        shop_id="shop_ep_1",
+        app_key="key_ep",
+        app_secret="sec_ep",
+    )
+    pedido = SimpleNamespace(
+        id=20,
+        id_empresa=1,
+        tiktok_order_id="TT-EP-1",
+        tiktok_order_status="AWAITING_SHIPMENT",
+        tiktok_historico=[],
+    )
+    payload = {
+        "type": 1,
+        "tts_notification_id": "notif_ep_001",
+        "shop_id": "shop_ep_1",
+        "timestamp": 1700002000,
+        "data": {"order_id": "TT-EP-1", "order_status": "DELIVERED"},
+    }
+    raw_body = json.dumps(payload).encode("utf-8")
+    valid_sig = hmac.new(
+        cfg.app_secret.encode("utf-8"),
+        (cfg.app_key + raw_body.decode("utf-8")).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    # 1) Assinatura inválida -> 401
+    db_bad = MagicMock()
+    cfg_q_bad = MagicMock()
+    cfg_q_bad.filter.return_value.first.return_value = cfg
+    db_bad.query.return_value = cfg_q_bad
+
+    client_bad = _make_endpoint_test_client(db_bad)
+    resp_bad = client_bad.post(
+        "/tiktok/webhook",
+        content=raw_body,
+        headers={"Authorization": "invalid_signature", "Content-Type": "application/json"},
+    )
+    assert resp_bad.status_code == 401
+
+    # 2) Assinatura válida -> 200
+    db_ok = MagicMock()
+    cfg_q_ok = MagicMock()
+    cfg_q_ok.filter.return_value.first.return_value = cfg
+    ped_q_ok = MagicMock()
+    ped_q_ok.filter.return_value.first.return_value = pedido
+    db_ok.query.side_effect = [cfg_q_ok, ped_q_ok]
+
+    client_ok = _make_endpoint_test_client(db_ok)
+    resp_ok = client_ok.post(
+        "/tiktok/webhook",
+        content=raw_body,
+        headers={"Authorization": valid_sig, "Content-Type": "application/json"},
+    )
+    assert resp_ok.status_code == 200
+    assert resp_ok.json() == {"status": "ok", "tts_notification_id": "notif_ep_001"}
+    assert pedido.tiktok_order_status == "DELIVERED"
+
+
+def test_endpoint_tiktok_sync_403_and_200():
+    # 1) Sem access_token -> 403
+    cfg_no_tok = _make_config(access_token=None)
+    db_no_tok = _make_mock_db(cfg_no_tok)
+    client_no_tok = _make_endpoint_test_client(db_no_tok)
+
+    resp_403 = client_no_tok.post("/tiktok/sync")
+    assert resp_403.status_code == 403
+
+    # 2) Com access_token -> 200 e retorna shops
+    cfg_ok = _make_config(access_token="tok_valid")
+    db_ok = _make_mock_db(cfg_ok)
+    client_ok = _make_endpoint_test_client(db_ok)
+
+    shops_resp = MagicMock()
+    shops_resp.status_code = 200
+    shops_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "shops": [{"id": "shop_99", "cipher": "cipher_99", "name": "Loja Sync"}]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=shops_resp):
+        resp_200 = client_ok.post("/tiktok/sync")
+
+    assert resp_200.status_code == 200
+    body = resp_200.json()
+    assert body["message"] == "Sincronizado com sucesso!"
+    assert len(body["shops"]) == 1
+    assert body["shops"][0]["id"] == "shop_99"
+
+
+def test_endpoint_tiktok_teste_conexao_validation_and_live_check():
+    # 1) Credenciais ausentes -> sucesso=False
+    db_empty = _make_mock_db(None)
+    client_empty = _make_endpoint_test_client(db_empty)
+
+    resp_missing = client_empty.post("/tiktok/teste-conexao", json={"app_key": "", "app_secret": "sec"})
+    assert resp_missing.status_code == 200
+    assert resp_missing.json()["sucesso"] is False
+
+    # 2) Credenciais preenchidas sem access_token salvo -> requer_autorizacao=True (sem "Simulada")
+    resp_unauth = client_empty.post(
+        "/tiktok/teste-conexao", json={"app_key": "k1", "app_secret": "s1"}
+    )
+    assert resp_unauth.status_code == 200
+    body_unauth = resp_unauth.json()
+    assert body_unauth["sucesso"] is True
+    assert body_unauth["requer_autorizacao"] is True
+    assert "Simulada" not in body_unauth["message"]
+
+    # 3) Com access_token salvo -> testa conexão real via get_authorized_shops
+    cfg_live = _make_config(access_token="tok_live")
+    db_live = _make_mock_db(cfg_live)
+    client_live = _make_endpoint_test_client(db_live)
+
+    shops_resp = MagicMock()
+    shops_resp.status_code = 200
+    shops_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "shops": [{"id": "shop_live", "cipher": "cipher_live", "name": "Loja Live"}]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=shops_resp):
+        resp_live = client_live.post(
+            "/tiktok/teste-conexao", json={"app_key": "k1", "app_secret": "s1"}
+        )
+
+    assert resp_live.status_code == 200
+    body_live = resp_live.json()
+    assert body_live["sucesso"] is True
+    assert "Simulada" not in body_live["message"]
+    assert len(body_live["shops"]) == 1
+    assert body_live["shops"][0]["id"] == "shop_live"

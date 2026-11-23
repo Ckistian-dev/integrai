@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, Body, HTTPException
+from fastapi import APIRouter, Depends, Body, HTTPException, Request
 from sqlalchemy.orm import Session
 from app.core.db.database import get_db
 from app.api.dependencies import get_current_active_user
@@ -64,15 +64,62 @@ def testar_conexao_tiktok(
     current_user: models.Usuario = Depends(get_current_active_user)
 ):
     """
-    Endpoint auxiliar para testar credenciais antes de salvar.
+    Valida credenciais e testa conexão ativa com o TikTok Shop quando já autorizado.
     """
-    # Exemplo simulado
+    app_key = (config.get("app_key") or "").strip() if isinstance(config.get("app_key"), str) else config.get("app_key")
+    app_secret = (config.get("app_secret") or "").strip() if isinstance(config.get("app_secret"), str) else config.get("app_secret")
+
+    if not app_key or not app_secret:
+        return {"message": "App Key e App Secret são obrigatórios", "sucesso": False}
+
     try:
-        if config.get('app_key') and config.get('app_secret'):
-            return {"message": "Conexão bem sucedida (Simulada)!", "sucesso": True}
-        else:
-            return {"message": "App Key e App Secret são obrigatórios", "sucesso": False}
+        existing_config = db.query(models.TiktokConfiguracao).filter(
+            models.TiktokConfiguracao.id_empresa == current_user.id_empresa
+        ).first()
+
+        if existing_config and existing_config.access_token:
+            service = TiktokService(db, current_user.id_empresa)
+            shops = service.get_authorized_shops()
+            log_info(
+                "Integracoes",
+                "Tiktok",
+                "testar_conexao_tiktok",
+                LogStatus.SUCCESS,
+                f"Conexão ativa verificada ({len(shops)} loja(s)).",
+                context={"id_empresa": current_user.id_empresa, "shops_count": len(shops)},
+            )
+            return {
+                "message": f"Conexão ativa com TikTok Shop ({len(shops)} loja(s) autorizada(s)).",
+                "sucesso": True,
+                "shops": shops,
+            }
+
+        return {
+            "message": "Credenciais validadas. Salve a configuração e clique em Sincronizar para autorizar a loja via OAuth.",
+            "sucesso": True,
+            "requer_autorizacao": True,
+        }
+    except HTTPException as he:
+        log_error(
+            "Integracoes",
+            "Tiktok",
+            "testar_conexao_tiktok",
+            TikTokErrorCode.API_ERROR,
+            f"Erro HTTP ao testar conexão TikTok: {he.detail}",
+            exc=he,
+            context={"id_empresa": current_user.id_empresa, "status_code": he.status_code},
+        )
+        return {"message": f"Erro de conexão: {he.detail}", "sucesso": False}
     except Exception as e:
+        log_error(
+            "Integracoes",
+            "Tiktok",
+            "testar_conexao_tiktok",
+            TikTokErrorCode.API_ERROR,
+            f"Erro inesperado ao testar conexão TikTok: {str(e)}",
+            exc=e,
+            context={"id_empresa": current_user.id_empresa},
+        )
         return {"message": f"Erro de conexão: {str(e)}", "sucesso": False}
 
 @router.get("/tiktok/auth_url")
@@ -109,14 +156,46 @@ def authenticate_tiktok(
     Troca o código de autorização pelo access_token.
     """
     code = payload.get("code")
+    shop_id = payload.get("shop_id")
     if not code:
         raise HTTPException(status_code=400, detail="Código de autorização é obrigatório")
-        
+
     try:
         service = TiktokService(db, current_user.id_empresa)
         result = service.authenticate(code)
+        if shop_id and not getattr(service.config, "shop_id", None):
+            service.config.shop_id = shop_id
+            db.commit()
+        log_info(
+            "Integracoes",
+            "Tiktok",
+            "authenticate_tiktok",
+            LogStatus.SUCCESS,
+            "Autenticação TikTok Shop concluída via endpoint.",
+            context={"id_empresa": current_user.id_empresa, "shop_id": shop_id or getattr(service.config, "shop_id", None)},
+        )
         return result
+    except HTTPException as he:
+        log_error(
+            "Integracoes",
+            "Tiktok",
+            "authenticate_tiktok",
+            TikTokErrorCode.AUTH_FAILED,
+            f"Falha na autenticação TikTok: {he.detail}",
+            exc=he,
+            context={"id_empresa": current_user.id_empresa, "shop_id": shop_id},
+        )
+        raise he
     except Exception as e:
+        log_error(
+            "Integracoes",
+            "Tiktok",
+            "authenticate_tiktok",
+            TikTokErrorCode.AUTH_FAILED,
+            f"Erro na autenticação Tiktok: {str(e)}",
+            exc=e,
+            context={"id_empresa": current_user.id_empresa, "shop_id": shop_id},
+        )
         logger.exception(f"Erro na autenticação Tiktok: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -126,17 +205,42 @@ def sync_tiktok(
     current_user: models.Usuario = Depends(get_current_active_user)
 ):
     """
-    Verifica se a conexão com o Tiktok está ativa e válida.
+    Verifica se a conexão com o Tiktok está ativa e atualiza dados da loja autorizada.
     """
     try:
         service = TiktokService(db, current_user.id_empresa)
         if not service.config.access_token:
             raise HTTPException(status_code=403, detail="Tiktok não autorizado")
-            
-        # Aqui poderíamos fazer uma chamada de "ping" na API (ex: buscar info da loja)
-        # Por enquanto, apenas retornamos sucesso se tiver token.
-        return {"message": "Sincronizado com sucesso!"}
+
+        shops = service.get_authorized_shops()
+        log_info(
+            "Integracoes",
+            "Tiktok",
+            "sync_tiktok",
+            LogStatus.SUCCESS,
+            f"Sincronização TikTok Shop concluída ({len(shops)} loja(s)).",
+            context={"id_empresa": current_user.id_empresa, "shops_count": len(shops)},
+        )
+        return {"message": "Sincronizado com sucesso!", "shops": shops}
     except HTTPException as he:
         raise he
     except Exception as e:
+        log_error(
+            "Integracoes",
+            "Tiktok",
+            "sync_tiktok",
+            TikTokErrorCode.API_ERROR,
+            f"Erro ao sincronizar TikTok Shop: {str(e)}",
+            exc=e,
+            context={"id_empresa": current_user.id_empresa},
+        )
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/tiktok/webhook")
+async def tiktok_webhook(request: Request, db: Session = Depends(get_db)):
+    """
+    Endpoint público para recebimento de notificações (webhooks) do TikTok Shop.
+    """
+    raw_body = await request.body()
+    auth_header = request.headers.get("Authorization", "")
+    return TiktokService.process_webhook(db=db, raw_body=raw_body, auth_header=auth_header)
