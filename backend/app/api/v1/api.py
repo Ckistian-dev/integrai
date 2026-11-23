@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, generic, metadata, dashboard, intelipost, mercadolivre, magento, nfe, tiktok, atendai, shopee
+from app.api.v1.endpoints import auth, generic, metadata, dashboard, intelipost, mercadolivre, magento, nfe, tiktok, atendai, shopee, importacoes
 
 api_router = APIRouter()
 
@@ -16,3 +16,4 @@ api_router.include_router(nfe.router, tags=["NFe / Faturamento"])
 api_router.include_router(tiktok.router, tags=["Tiktok Shop"])
 api_router.include_router(atendai.router, tags=["AtendAI"])
 api_router.include_router(shopee.router, tags=["Shopee"])
+api_router.include_router(importacoes.router, tags=["Importações"])
