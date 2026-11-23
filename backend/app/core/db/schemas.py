@@ -1125,9 +1125,15 @@ Magento_configuracaoUpdate = MagentoConfiguracaoUpdate
 class TiktokConfiguracaoBase(BaseModel):
     app_key: str
     app_secret: str
+    service_id: Optional[str] = None
     access_token: Optional[str] = None
     refresh_token: Optional[str] = None
     shop_id: Optional[str] = None
+    shop_cipher: Optional[str] = None
+    ambiente: Optional[str] = "producao"
+    seller_name: Optional[str] = None
+    access_token_expires_at: Optional[datetime] = None
+    refresh_token_expires_at: Optional[datetime] = None
     vendedor_padrao_id: Optional[int] = None
     situacao_pedido_inicial: Optional[PedidoSituacaoEnum] = PedidoSituacaoEnum.orcamento
     caixa_padrao: Optional[str] = None
@@ -1139,6 +1145,7 @@ class TiktokConfiguracaoCreate(TiktokConfiguracaoBase):
 class TiktokConfiguracaoUpdate(TiktokConfiguracaoBase):
     app_key: Optional[str] = None
     app_secret: Optional[str] = None
+    ambiente: Optional[str] = None
     caixa_padrao: Optional[str] = None
     filtros_padrao: Optional[Any] = None
 
@@ -1152,11 +1159,13 @@ class TiktokConfiguracao(TiktokConfiguracaoBase):
         from_attributes = True
 
 class TiktokPedidoListItem(BaseModel):
-    order_id: str
+    id: Optional[str] = None
+    order_id: Optional[str] = None
     create_time: datetime
     order_status: str
     payment_method: Optional[str] = None
-    total_amount: float
+    payment_amount: Optional[float] = 0.0
+    total_amount: Optional[float] = 0.0
     buyer_email: Optional[str] = None
     ja_importado: bool = False
 

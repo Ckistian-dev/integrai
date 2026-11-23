@@ -1266,6 +1266,11 @@ class Pedido(Base):
     shopee_shipping_carrier = Column(String, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Shopee', 'label': 'Transportadora Shopee'})
     shopee_xml_enviado = Column(Boolean, default=False, info={'tab': 'Integrações', 'sub_tab': 'Shopee', 'label': 'XML enviado Shopee?'})
     shopee_historico = Column(JSON, default=list, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Shopee', 'label': 'Histórico Eventos (Shopee)', 'component': 'file'})
+
+    # Campos Integração TikTok Shop (Aba Integrações)
+    tiktok_order_id = Column(String, nullable=True, index=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'ID Pedido TikTok'})
+    tiktok_order_status = Column(String, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'Status TikTok'})
+    tiktok_historico = Column(JSON, default=list, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'Histórico Eventos (TikTok Shop)', 'component': 'file'})
     
     # Campos de Status de Integração (Elastic Email)
     email_enviado = Column(Boolean, default=False, info={'tab': 'Integrações', 'sub_tab': 'Elastic Email', 'label': 'E-mail enviado?'})
@@ -1550,9 +1555,15 @@ class TiktokConfiguracao(Base):
     # Aba: Conexão
     app_key = Column(String, nullable=False, info={'tab': 'Conexão', 'label': 'App Key', 'placeholder': ''})
     app_secret = Column(EncryptedString, nullable=False, info={'tab': 'Conexão', 'ui_type': 'password', 'label': 'App Secret', 'placeholder': ''})
+    service_id = Column(String, nullable=True, info={'tab': 'Conexão', 'label': 'Service ID (Portal Parceiro)', 'placeholder': 'Ex: 7312345678901234567'})
     access_token = Column(EncryptedString, nullable=True, info={'tab': 'Conexão', 'ui_type': 'password', 'label': 'Access Token', 'placeholder': ''})
     refresh_token = Column(EncryptedString, nullable=True, info={'tab': 'Conexão', 'ui_type': 'password', 'label': 'Refresh Token', 'placeholder': ''})
     shop_id = Column(String, nullable=True, info={'tab': 'Conexão', 'label': 'Shop ID', 'placeholder': ''})
+    shop_cipher = Column(String, nullable=True, info={'tab': 'Conexão', 'label': 'Shop Cipher', 'read_only': True})
+    ambiente = Column(String, nullable=False, default='producao', info={'tab': 'Conexão', 'label': 'Ambiente', 'component': 'select', 'options': [{'label': 'Produção', 'value': 'producao'}, {'label': 'Sandbox (Testes)', 'value': 'sandbox'}]})
+    seller_name = Column(String, nullable=True, info={'tab': 'Conexão', 'label': 'Nome da Loja (Seller)', 'read_only': True})
+    access_token_expires_at = Column(DateTime(timezone=True), nullable=True, info={'tab': 'Conexão', 'label': 'Expiração Access Token', 'read_only': True, 'visible': False})
+    refresh_token_expires_at = Column(DateTime(timezone=True), nullable=True, info={'tab': 'Conexão', 'label': 'Expiração Refresh Token', 'read_only': True, 'visible': False})
     
     # Aba: Preferências
     vendedor_padrao_id = Column(Integer, nullable=True, info={'tab': 'Preferências', 'label': 'Vendedor Padrão', 'placeholder': 'Selecione...', 'foreign_key_model': 'cadastros', 'foreign_key_label_field': 'nome_razao'})
