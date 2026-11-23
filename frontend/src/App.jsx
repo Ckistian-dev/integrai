@@ -12,6 +12,7 @@ import GenericDispatcher from './pages/GenericDispatcher';
 import PermissionRoute from './components/layout/PermissionRoute';
 import MeliCallback from './pages/MeliCallback';
 import ShopeeCallback from './pages/ShopeeCallback';
+import TiktokCallback from './pages/TiktokCallback';
 import ImportacoesList from './pages/importacoes/ImportacoesList';
 import ImportacaoWizard from './pages/importacoes/ImportacaoWizard';
 import { useAuth } from './contexts/AuthContext';
@@ -114,9 +115,10 @@ function App() {
             </PermissionRoute>
           } />
 
-          {/* ROTA PARA O CALLBACK DO ML E SHOPEE */}
+          {/* ROTA PARA O CALLBACK DO ML, SHOPEE E TIKTOK */}
           <Route path="/mercadolivre/callback" element={<MeliCallback />} />
           <Route path="/shopee/callback" element={<ShopeeCallback />} />
+          <Route path="/tiktok/callback" element={<TiktokCallback />} />
           
           {/* ROTAS DE CONFIGURAÇÃO (FORM) */}
           {/* Certifique-se que meli_configuracoes usa o GenericForm */}
