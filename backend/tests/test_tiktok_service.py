@@ -1,5 +1,16 @@
-from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from fastapi import HTTPException
+
 from app.core.db import models, schemas
+from app.core.service.tiktok_service import TiktokService
 
 
 def test_tiktok_configuracao_model_has_new_columns():
@@ -103,3 +114,292 @@ def test_tiktok_pedido_list_item_supports_id_and_order_id():
     )
     assert item_legacy.order_id == "TT789"
     assert item_legacy.total_amount == 75.5
+
+
+
+def _make_mock_db(config):
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = config
+    return db
+
+
+def _make_config(**overrides):
+    defaults = {
+        "id_empresa": 1,
+        "app_key": "test_app_key",
+        "app_secret": "test_app_secret",
+        "service_id": "7312345678901234567",
+        "shop_id": None,
+        "shop_cipher": None,
+        "ambiente": "producao",
+        "seller_name": None,
+        "access_token": "tok_abc",
+        "refresh_token": "ref_xyz",
+        "access_token_expires_at": datetime.now(timezone.utc) + timedelta(hours=2),
+        "refresh_token_expires_at": datetime.now(timezone.utc) + timedelta(days=30),
+    }
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
+
+
+def test_get_api_base_sandbox_vs_producao():
+    cfg_prod = _make_config(ambiente="producao")
+    svc_prod = TiktokService(_make_mock_db(cfg_prod), id_empresa=1)
+    assert svc_prod._get_api_base() == "https://open-api.tiktokglobalshop.com"
+    assert svc_prod.api_base == "https://open-api.tiktokglobalshop.com"
+    assert svc_prod.auth_url_base == "https://services.tiktokshop.com/open/authorize"
+
+    cfg_sbx = _make_config(ambiente="sandbox")
+    svc_sbx = TiktokService(_make_mock_db(cfg_sbx), id_empresa=1)
+    assert svc_sbx._get_api_base() == "https://open-api-sandbox.tiktokglobalshop.com"
+    assert svc_sbx.api_base == "https://open-api-sandbox.tiktokglobalshop.com"
+
+
+def test_generate_signature_get_excludes_sign_and_access_token():
+    cfg = _make_config(app_secret="my_secret")
+    svc = TiktokService(_make_mock_db(cfg), id_empresa=1)
+
+    path = "/authorization/202309/shops"
+    params = {
+        "timestamp": "1700000000",
+        "app_key": "my_key",
+        "sign": "should_be_ignored",
+        "access_token": "should_also_be_ignored",
+    }
+    expected_base = f"{path}app_keymy_keytimestamp1700000000"
+    expected_payload = f"my_secret{expected_base}my_secret"
+    expected_sign = hmac.new(
+        b"my_secret", expected_payload.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+    assert svc._generate_signature(path, params) == expected_sign
+
+
+def test_generate_signature_post_with_body():
+    cfg = _make_config(app_secret="sec_123")
+    svc = TiktokService(_make_mock_db(cfg), id_empresa=1)
+
+    path = "/order/202309/orders/search"
+    params = {"app_key": "k1", "shop_cipher": "cip1", "timestamp": "1700000001"}
+    body_str = json.dumps({"page_size": 20}, separators=(",", ":"), ensure_ascii=False)
+
+    expected_payload = (
+        f"sec_123{path}app_keyk1shop_ciphercip1timestamp1700000001{body_str}sec_123"
+    )
+    expected_sign = hmac.new(
+        b"sec_123", expected_payload.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+    assert svc._generate_signature(path, params, body_str=body_str) == expected_sign
+
+
+def test_get_auth_url_uses_services_domain_and_service_id():
+    cfg = _make_config(service_id="svc_999", app_key="key_111")
+    svc = TiktokService(_make_mock_db(cfg), id_empresa=42)
+    res = svc.get_auth_url()
+
+    parsed = urlparse(res["url"])
+    qs = parse_qs(parsed.query)
+    assert parsed.scheme == "https"
+    assert parsed.netloc == "services.tiktokshop.com"
+    assert parsed.path == "/open/authorize"
+    assert qs["service_id"] == ["svc_999"]
+    assert qs["state"] == ["42"]
+
+
+def test_get_auth_url_falls_back_to_app_key_and_raises_when_missing():
+    cfg_fallback = _make_config(service_id=None, app_key="key_fallback")
+    svc_fallback = TiktokService(_make_mock_db(cfg_fallback), id_empresa=7)
+    res = svc_fallback.get_auth_url()
+    qs = parse_qs(urlparse(res["url"]).query)
+    assert qs["service_id"] == ["key_fallback"]
+
+    cfg_missing = _make_config(service_id=None, app_key=None)
+    svc_missing = TiktokService(_make_mock_db(cfg_missing), id_empresa=7)
+    with pytest.raises(HTTPException) as exc_info:
+        svc_missing.get_auth_url()
+    assert exc_info.value.status_code == 400
+
+
+def test_authenticate_saves_tokens_expirations_and_fetches_shop_cipher():
+    cfg = _make_config(access_token=None, refresh_token=None, shop_cipher=None, shop_id=None)
+    db = _make_mock_db(cfg)
+    svc = TiktokService(db, id_empresa=1)
+
+    token_resp = MagicMock()
+    token_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "access_token": "new_access_123",
+            "refresh_token": "new_refresh_456",
+            "access_token_expire_in": 1800000000,
+            "refresh_token_expire_in": 1805000000,
+            "seller_name": "Loja Oficial",
+        },
+    }
+
+    shops_resp = MagicMock()
+    shops_resp.status_code = 200
+    shops_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "shops": [
+                {
+                    "id": "shop_777",
+                    "cipher": "cipher_777",
+                    "name": "Loja Oficial BR",
+                }
+            ]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.get", return_value=token_resp) as mock_get, \
+         patch("app.core.service.tiktok_service.requests.request", return_value=shops_resp) as mock_req:
+        result = svc.authenticate("auth_code_abc")
+
+    mock_get.assert_called_once()
+    call_args, call_kwargs = mock_get.call_args
+    assert call_args[0] == "https://auth.tiktok-shops.com/api/v2/token/get"
+    assert call_kwargs["params"]["auth_code"] == "auth_code_abc"
+    assert call_kwargs["params"]["grant_type"] == "authorized_code"
+    assert call_kwargs["timeout"] == 30
+
+    assert cfg.access_token == "new_access_123"
+    assert cfg.refresh_token == "new_refresh_456"
+    assert cfg.access_token_expires_at == datetime.fromtimestamp(1800000000, tz=timezone.utc)
+    assert cfg.refresh_token_expires_at == datetime.fromtimestamp(1805000000, tz=timezone.utc)
+    assert cfg.shop_id == "shop_777"
+    assert cfg.shop_cipher == "cipher_777"
+    assert cfg.seller_name == "Loja Oficial BR"
+    assert db.commit.call_count >= 2
+    assert result["message"] == "Autenticado com sucesso!"
+    mock_req.assert_called_once()
+
+
+def test_refresh_access_token_rotates_tokens():
+    cfg = _make_config(access_token="old_acc", refresh_token="old_ref")
+    db = _make_mock_db(cfg)
+    svc = TiktokService(db, id_empresa=1)
+
+    refresh_resp = MagicMock()
+    refresh_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "access_token": "rotated_acc",
+            "refresh_token": "rotated_ref",
+            "access_token_expire_in": 1800001000,
+            "refresh_token_expire_in": 1805001000,
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.get", return_value=refresh_resp) as mock_get:
+        data = svc.refresh_access_token()
+
+    mock_get.assert_called_once()
+    call_args, call_kwargs = mock_get.call_args
+    assert call_args[0] == "https://auth.tiktok-shops.com/api/v2/token/refresh"
+    assert call_kwargs["params"]["grant_type"] == "refresh_token"
+    assert call_kwargs["params"]["refresh_token"] == "old_ref"
+    assert call_kwargs["timeout"] == 30
+
+    assert cfg.access_token == "rotated_acc"
+    assert cfg.refresh_token == "rotated_ref"
+    assert cfg.access_token_expires_at == datetime.fromtimestamp(1800001000, tz=timezone.utc)
+    assert cfg.refresh_token_expires_at == datetime.fromtimestamp(1805001000, tz=timezone.utc)
+    assert data["access_token"] == "rotated_acc"
+    db.commit.assert_called_once()
+
+
+def test_refresh_access_token_missing_refresh_token_raises_401():
+    cfg = _make_config(refresh_token=None)
+    svc = TiktokService(_make_mock_db(cfg), id_empresa=1)
+    with pytest.raises(HTTPException) as exc_info:
+        svc.refresh_access_token()
+    assert exc_info.value.status_code in (401, 403)
+
+
+def test_make_request_requires_access_token():
+    cfg = _make_config(access_token=None)
+    svc = TiktokService(_make_mock_db(cfg), id_empresa=1)
+    with pytest.raises(HTTPException) as exc_info:
+        svc._make_request("GET", "/authorization/202309/shops", include_shop_cipher=False)
+    assert exc_info.value.status_code == 403
+
+
+def test_make_request_retries_once_on_expired_token_error():
+    cfg = _make_config(
+        access_token="expiring_tok",
+        refresh_token="ref_tok",
+        shop_cipher="cipher_1",
+        access_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    db = _make_mock_db(cfg)
+    svc = TiktokService(db, id_empresa=1)
+
+    expired_resp = MagicMock()
+    expired_resp.status_code = 200
+    expired_resp.json.return_value = {"code": 105002, "message": "Access token expired"}
+
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {"code": 0, "data": {"orders": [{"id": "ORD-1"}]}}
+
+    refresh_resp = MagicMock()
+    refresh_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "access_token": "fresh_tok",
+            "refresh_token": "fresh_ref",
+            "access_token_expire_in": 1900000000,
+            "refresh_token_expire_in": 1905000000,
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", side_effect=[expired_resp, ok_resp]) as mock_req, \
+         patch("app.core.service.tiktok_service.requests.get", return_value=refresh_resp) as mock_get:
+        data = svc._make_request("POST", "/order/202309/orders/search", body={"page_size": 10})
+
+    assert data == {"orders": [{"id": "ORD-1"}]}
+    assert mock_get.call_count == 1
+    assert mock_req.call_count == 2
+    assert cfg.access_token == "fresh_tok"
+    # Second request must carry the new token and deterministic JSON body
+    second_call = mock_req.call_args_list[1]
+    assert second_call.kwargs["headers"]["x-tts-access-token"] == "fresh_tok"
+    assert second_call.kwargs["data"] == b'{"page_size":10}'
+    assert second_call.kwargs["params"]["shop_cipher"] == "cipher_1"
+    assert "sign" in second_call.kwargs["params"]
+
+
+def test_make_request_proactive_refresh_handles_naive_datetime():
+    # Naive datetime within 5 minutes of expiry
+    naive_soon = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=2)
+    cfg = _make_config(
+        access_token="soon_exp",
+        refresh_token="ref_tok",
+        access_token_expires_at=naive_soon,
+    )
+    db = _make_mock_db(cfg)
+    svc = TiktokService(db, id_empresa=1)
+
+    refresh_resp = MagicMock()
+    refresh_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "access_token": "proactive_tok",
+            "refresh_token": "proactive_ref",
+            "access_token_expire_in": 1900000000,
+            "refresh_token_expire_in": 1905000000,
+        },
+    }
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {"code": 0, "data": {"shops": []}}
+
+    with patch("app.core.service.tiktok_service.requests.get", return_value=refresh_resp) as mock_get, \
+         patch("app.core.service.tiktok_service.requests.request", return_value=ok_resp):
+        shops = svc.get_authorized_shops()
+
+    assert shops == []
+    mock_get.assert_called_once()
+    assert cfg.access_token == "proactive_tok"

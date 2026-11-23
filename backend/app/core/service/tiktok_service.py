@@ -1,7 +1,7 @@
 import requests
 import logging
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from fastapi import HTTPException
@@ -25,7 +25,7 @@ class TiktokService:
     def __init__(self, db: Session, id_empresa: int):
         self.db = db
         self.id_empresa = id_empresa
-        
+
         # Carrega configurações
         self.config = self.db.query(models.TiktokConfiguracao).filter(
             models.TiktokConfiguracao.id_empresa == self.id_empresa
@@ -33,91 +33,322 @@ class TiktokService:
 
         if not self.config:
             raise HTTPException(status_code=400, detail="Configuração Tiktok Shop não encontrada.")
-            
+
         # URL base oficial da API do Tiktok Shop (V2 - Global/Rest of World)
-        self.api_base = "https://open-api.tiktokglobalshop.com"
-        self.auth_url_base = "https://auth.tiktok-shops.com/oauth/v2/authorize"
+        self.api_base = self._get_api_base()
+        self.auth_url_base = "https://services.tiktokshop.com/open/authorize"
 
-    def _generate_signature(self, path, params):
-        """Gera a assinatura HMAC-SHA256 exigida pelo Tiktok"""
-        # 1. Ordena parâmetros por chave (exceto o próprio sign)
-        sorted_keys = sorted(params.keys())
-        
-        # 2. Concatena path + params (key1value1key2value2...)
-        sign_str = path
-        for key in sorted_keys:
-            if key != "sign":
-                sign_str += f"{key}{params[key]}"
-        
-        # 3. Adiciona app_secret no início e no fim (algumas APIs pedem isso)
-        # No Tiktok Shop, a lógica é concatenar a string e assinar com o secret.
-        # Referência: https://partner.tiktokshop.com/doc/page/262507
-        
-        signature = hmac.new(
-            self.config.app_secret.encode('utf-8'),
-            sign_str.encode('utf-8'),
-            hashlib.sha256
+    def _get_api_base(self) -> str:
+        """Retorna a URL base da API conforme o ambiente configurado (sandbox ou producao)."""
+        if getattr(self.config, "ambiente", "producao") == "sandbox":
+            return "https://open-api-sandbox.tiktokglobalshop.com"
+        return "https://open-api.tiktokglobalshop.com"
+
+    def _generate_signature(self, path: str, params: dict, body_str: str = "") -> str:
+        """Gera a assinatura HMAC-SHA256 exigida pelo Tiktok Shop Open API v202309+."""
+        filtered = {
+            k: v
+            for k, v in (params or {}).items()
+            if k not in ("sign", "access_token")
+        }
+        query_string = "".join(f"{k}{filtered[k]}" for k in sorted(filtered.keys()))
+        base_payload = f"{path}{query_string}{body_str}"
+        sign_payload = f"{self.config.app_secret}{base_payload}{self.config.app_secret}"
+
+        return hmac.new(
+            self.config.app_secret.encode("utf-8"),
+            sign_payload.encode("utf-8"),
+            hashlib.sha256,
         ).hexdigest()
-        
-        return signature
 
-    def get_auth_url(self):
-        """Gera a URL para redirecionar o usuário e obter o 'code'"""
+    def get_auth_url(self) -> dict:
+        """Gera a URL para redirecionar o usuário e obter o 'code'."""
+        service_id = self.config.service_id or self.config.app_key
+        if not service_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Service ID ou App Key do TikTok Shop não configurado.",
+            )
+
         params = {
-            "app_key": self.config.app_key,
-            "state": str(self.id_empresa)
+            "service_id": service_id,
+            "state": str(self.id_empresa),
         }
         url = f"{self.auth_url_base}?{urlencode(params)}"
         return {"url": url}
 
-    def authenticate(self, code: str):
-        """Troca o 'code' pelo 'access_token'"""
-        # No V2, o endpoint de token fica em auth.tiktok-shops.com
+    @staticmethod
+    def _parse_expire_timestamp(value) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            return datetime.fromtimestamp(int(value), tz=timezone.utc)
+        except (TypeError, ValueError, OSError):
+            return None
+
+    def _save_token_data(self, auth_data: dict) -> None:
+        """Persiste tokens e datas de expiração no banco de dados."""
+        self.config.access_token = auth_data.get("access_token")
+        if auth_data.get("refresh_token"):
+            self.config.refresh_token = auth_data.get("refresh_token")
+        if auth_data.get("seller_name"):
+            self.config.seller_name = auth_data.get("seller_name")
+
+        access_exp = self._parse_expire_timestamp(auth_data.get("access_token_expire_in"))
+        if access_exp is not None:
+            self.config.access_token_expires_at = access_exp
+
+        refresh_exp = self._parse_expire_timestamp(auth_data.get("refresh_token_expire_in"))
+        if refresh_exp is not None:
+            self.config.refresh_token_expires_at = refresh_exp
+
+        self.db.commit()
+
+    def authenticate(self, code: str) -> dict:
+        """Troca o 'code' pelo 'access_token' e busca as lojas autorizadas."""
         url = "https://auth.tiktok-shops.com/api/v2/token/get"
-        
         params = {
             "app_key": self.config.app_key,
             "app_secret": self.config.app_secret,
             "auth_code": code,
-            "grant_type": "authorized_code"
+            "grant_type": "authorized_code",
         }
-        
+
         try:
-            resp = requests.get(url, params=params)
+            resp = requests.get(url, params=params, timeout=30)
             data = resp.json()
-            
+
             if data.get("code") == 0:
                 auth_data = data.get("data", {})
-                
-                # Salva no banco de dados
-                self.config.access_token = auth_data.get("access_token")
-                self.config.refresh_token = auth_data.get("refresh_token")
-                # Outros campos se necessário
-                
-                self.db.commit()
+                self._save_token_data(auth_data)
+                log_info(
+                    "Integracoes",
+                    "Tiktok",
+                    "authenticate",
+                    LogStatus.SUCCESS,
+                    "Autenticação TikTok Shop realizada com sucesso",
+                    context={"id_empresa": self.id_empresa},
+                )
+
+                try:
+                    self.get_authorized_shops()
+                except Exception as shop_err:
+                    log_warning(
+                        "Integracoes",
+                        "Tiktok",
+                        "authenticate",
+                        TikTokErrorCode.API_ERROR,
+                        f"Tokens salvos, mas falhou ao buscar lojas autorizadas: {shop_err}",
+                        context={"id_empresa": self.id_empresa},
+                    )
+
                 return {"message": "Autenticado com sucesso!", "data": auth_data}
-            else:
-                raise HTTPException(status_code=400, detail=data.get("message", "Erro desconhecido na autenticação"))
-                
-        except Exception as e:
-            logger.error(f"Erro ao autenticar no Tiktok: {e}")
-            raise e
 
-
-    def _get_headers(self):
-        """
-        Retorna os headers de autenticação para a API do Tiktok Shop.
-        """
-        if not self.config.access_token:
-            raise HTTPException(
-                status_code=500, 
-                detail="Configuração de integração incompleta (Access Token faltando)."
+            err_msg = data.get("message", "Erro desconhecido na autenticação")
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "authenticate",
+                TikTokErrorCode.AUTH_FAILED,
+                f"Falha na autenticação TikTok Shop: {err_msg}",
+                context={"id_empresa": self.id_empresa, "tiktok_code": data.get("code")},
             )
+            raise HTTPException(status_code=400, detail=err_msg)
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "authenticate",
+                TikTokErrorCode.AUTH_FAILED,
+                "Erro ao autenticar no TikTok Shop",
+                exc=e,
+                context={"id_empresa": self.id_empresa},
+            )
+            raise HTTPException(status_code=500, detail=f"Erro ao autenticar no TikTok Shop: {str(e)}")
+
+    def refresh_access_token(self) -> dict:
+        """Renova o access_token usando o refresh_token e persiste a rotação imediatamente."""
+        if not self.config.refresh_token:
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "refresh_access_token",
+                TikTokErrorCode.AUTH_FAILED,
+                "Refresh token do TikTok Shop ausente",
+                context={"id_empresa": self.id_empresa},
+            )
+            raise HTTPException(
+                status_code=401,
+                detail="Refresh token do TikTok Shop não configurado. Reautorize a integração.",
+            )
+
+        url = "https://auth.tiktok-shops.com/api/v2/token/refresh"
+        params = {
+            "app_key": self.config.app_key,
+            "app_secret": self.config.app_secret,
+            "grant_type": "refresh_token",
+            "refresh_token": self.config.refresh_token,
+        }
+
+        try:
+            resp = requests.get(url, params=params, timeout=30)
+            data = resp.json()
+            if data.get("code") == 0:
+                auth_data = data.get("data", {})
+                self._save_token_data(auth_data)
+                log_info(
+                    "Integracoes",
+                    "Tiktok",
+                    "refresh_access_token",
+                    LogStatus.SUCCESS,
+                    "Token TikTok Shop renovado com sucesso",
+                    context={"id_empresa": self.id_empresa},
+                )
+                return auth_data
+
+            err_msg = data.get("message", "Erro ao renovar token do TikTok Shop")
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "refresh_access_token",
+                TikTokErrorCode.AUTH_FAILED,
+                f"Falha ao renovar token TikTok Shop: {err_msg}",
+                context={"id_empresa": self.id_empresa, "tiktok_code": data.get("code")},
+            )
+            raise HTTPException(status_code=401, detail=err_msg)
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "refresh_access_token",
+                TikTokErrorCode.AUTH_FAILED,
+                "Erro ao renovar token do TikTok Shop",
+                exc=e,
+                context={"id_empresa": self.id_empresa},
+            )
+            raise HTTPException(status_code=401, detail=f"Erro ao renovar token do TikTok Shop: {str(e)}")
+
+    def _get_headers(self) -> dict:
+        """Retorna os headers de autenticação para a API do Tiktok Shop."""
+        if not self.config.access_token:
+            raise HTTPException(status_code=403, detail="Tiktok não autorizado")
 
         return {
             "Content-Type": "application/json",
-            "x-tts-access-token": self.config.access_token
+            "x-tts-access-token": self.config.access_token,
         }
+
+    def _make_request(
+        self,
+        method: str,
+        path: str,
+        params: dict | None = None,
+        body: dict | None = None,
+        include_shop_cipher: bool = True,
+        _retried: bool = False,
+    ) -> dict:
+        """Executa requisição assinada para a API v202309+ com refresh automático de token."""
+        if not self.config.access_token:
+            raise HTTPException(status_code=403, detail="Tiktok não autorizado")
+
+        exp = getattr(self.config, "access_token_expires_at", None)
+        if exp is not None and not _retried and self.config.refresh_token:
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp <= datetime.now(timezone.utc) + timedelta(minutes=5):
+                self.refresh_access_token()
+
+        query_params = dict(params or {})
+        query_params["app_key"] = self.config.app_key
+        query_params["timestamp"] = str(int(time.time()))
+        if include_shop_cipher and self.config.shop_cipher:
+            query_params["shop_cipher"] = self.config.shop_cipher
+
+        body_str = json.dumps(body, separators=(",", ":"), ensure_ascii=False) if body is not None else ""
+        query_params["sign"] = self._generate_signature(path, query_params, body_str)
+
+        url = f"{self.api_base}{path}"
+        resp = requests.request(
+            method=method.upper(),
+            url=url,
+            params=query_params,
+            headers=self._get_headers(),
+            data=body_str.encode("utf-8") if body_str else None,
+            timeout=30,
+        )
+
+        try:
+            data = resp.json()
+        except ValueError:
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "_make_request",
+                TikTokErrorCode.API_ERROR,
+                f"Resposta inválida (não-JSON) da API TikTok Shop (HTTP {resp.status_code})",
+                context={"id_empresa": self.id_empresa, "path": path},
+            )
+            raise HTTPException(status_code=400, detail="Resposta inválida da API do TikTok Shop")
+
+        if (resp.status_code == 401 or data.get("code") in (105002, 105004)) and not _retried and self.config.refresh_token:
+            self.refresh_access_token()
+            return self._make_request(
+                method=method,
+                path=path,
+                params=params,
+                body=body,
+                include_shop_cipher=include_shop_cipher,
+                _retried=True,
+            )
+
+        if data.get("code") != 0:
+            err_msg = data.get("message", "Erro na API do TikTok Shop")
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "_make_request",
+                TikTokErrorCode.API_ERROR,
+                f"Erro na API TikTok Shop: {err_msg}",
+                context={"id_empresa": self.id_empresa, "path": path, "tiktok_code": data.get("code")},
+            )
+            raise HTTPException(status_code=400, detail=err_msg)
+
+        return data.get("data", {})
+
+    def get_authorized_shops(self) -> list[dict]:
+        """Consulta as lojas autorizadas e atualiza shop_id/shop_cipher quando aplicável."""
+        data = self._make_request("GET", "/authorization/202309/shops", include_shop_cipher=False)
+        shops = data.get("shops", [])
+
+        if shops:
+            selected = None
+            if self.config.shop_id:
+                for shop in shops:
+                    if str(shop.get("id")) == str(self.config.shop_id):
+                        selected = shop
+                        break
+            if selected is None and not self.config.shop_cipher:
+                selected = shops[0]
+
+            if selected is not None and (
+                not self.config.shop_cipher or str(selected.get("id")) == str(self.config.shop_id)
+            ):
+                if selected.get("id"):
+                    self.config.shop_id = str(selected.get("id"))
+                if selected.get("cipher"):
+                    self.config.shop_cipher = selected.get("cipher")
+                seller_name = selected.get("name") or selected.get("seller_name")
+                if seller_name:
+                    self.config.seller_name = seller_name
+                self.db.commit()
+
+        return shops
 
     def list_orders(self, limit=10, offset=0, filters=None):
         """
