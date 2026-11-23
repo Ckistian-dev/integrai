@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -30,7 +31,7 @@ class EmitirNFeImportacaoRequest(BaseModel):
     id_fornecedor_receita: Optional[int] = None
     id_fornecedor_sefaz: Optional[int] = None
     id_fornecedor_despachante: Optional[int] = None
-    data_vencimento: Optional[str] = None
+    data_vencimento: Optional[date] = None
 
 
 class CancelarImportacaoRequest(BaseModel):

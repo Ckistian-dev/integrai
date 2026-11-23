@@ -45,6 +45,24 @@ def _q4(value: Decimal) -> Decimal:
     return value.quantize(QUANT_4, rounding=ROUND_HALF_UP)
 
 
+def _parse_date_value(val: Any, default: date) -> date:
+    if val is None or val == "":
+        return default
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        try:
+            return date.fromisoformat(val.strip()[:10])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Data de vencimento inválida: '{val}'. Use o formato YYYY-MM-DD.",
+            ) from exc
+    raise HTTPException(status_code=400, detail="Data de vencimento inválida.")
+
+
 class ImportacaoService:
     """Serviço transacional e multi-tenant para processos de importação."""
 
@@ -566,6 +584,11 @@ class ImportacaoService:
         financeiro_params: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         proc = self.obter_processo(id_sequencial)
+        if proc.status == models.StatusProcessoImportacaoEnum.nfe_emitida:
+            raise HTTPException(
+                status_code=409,
+                detail="NF-e já emitida para este processo de importação.",
+            )
         if proc.status == models.StatusProcessoImportacaoEnum.cancelado:
             raise HTTPException(
                 status_code=409,
@@ -718,8 +741,10 @@ class ImportacaoService:
                         continue
 
                     custo_atual = _d(produto.custo, ZERO)
-                    item.custo_anterior_snapshot = _q4(custo_atual)
-                    snapshot[str(produto.id_sequencial)] = str(_q4(custo_atual))
+                    prod_key = str(produto.id_sequencial)
+                    if prod_key not in snapshot:
+                        snapshot[prod_key] = str(_q4(custo_atual))
+                    item.custo_anterior_snapshot = _q4(Decimal(snapshot[prod_key]))
 
                     saldo_atual = self._calcular_saldo_produto(produto.id_sequencial)
                     qtd_nova = _q4(_d(item.quantidade, ZERO))
@@ -759,7 +784,7 @@ class ImportacaoService:
                     params.get("id_classificacao_contabil")
                 )
                 hoje = date.today()
-                venc_default = params.get("data_vencimento") or hoje
+                venc_default = _parse_date_value(params.get("data_vencimento"), hoje)
 
                 valor_fornecedor = _q2(_d(proc.total_fob_brl))
                 valor_darf = _q2(
@@ -905,9 +930,16 @@ class ImportacaoService:
                 and not (pedido.status_sefaz or "").startswith("101")
             ):
                 just = justificativa or f"Cancelamento de importacao {proc.numero_processo}"
-                NFeService(self.db, self.id_empresa).cancelar_nfe(
+                res_cancel = NFeService(self.db, self.id_empresa).cancelar_nfe(
                     pedido.id_sequencial, just
                 )
+                if isinstance(res_cancel, dict) and not res_cancel.get("success"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=res_cancel.get("error")
+                        or res_cancel.get("message")
+                        or "Falha ao cancelar NF-e na SEFAZ.",
+                    )
 
         try:
             # Estorno de estoque + restauração de custo via snapshot

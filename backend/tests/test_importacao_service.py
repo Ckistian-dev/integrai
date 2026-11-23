@@ -394,3 +394,108 @@ class TestImportacaoService(unittest.TestCase):
         )
         self.assertEqual(res_recalc.status_code, 200)
         self.assertEqual(Decimal(str(res_recalc.json()["taxa_cambio"])), Decimal("5.500000"))
+
+    def test_data_vencimento_string_parse_e_invalida(self):
+        proc = _criar_processo_padrao(self.service)
+        self.service.efetivar_pos_autorizacao(
+            proc.id_sequencial,
+            financeiro_params={"data_vencimento": "2026-04-10"},
+        )
+        conta = (
+            self.db.query(models.Conta)
+            .filter_by(id_empresa=1, numero_conta=f"IMP-{proc.id_sequencial}-FOB")
+            .first()
+        )
+        self.assertEqual(conta.data_vencimento, date(2026, 4, 10))
+
+        proc2 = self.service.criar_processo(
+            schemas.ProcessoImportacaoCreate(
+                numero_processo="IMP-2026-BAD-DATE",
+                modalidade=models.ModalidadeImportacaoEnum.DI,
+                id_fornecedor=10,
+                taxa_cambio=Decimal("5.0000"),
+                itens=[
+                    schemas.ProcessoImportacaoItemCreate(
+                        n_adicao=1,
+                        n_seq_adic=1,
+                        id_produto=102,
+                        quantidade=Decimal("1.0000"),
+                        valor_unitario_moeda=Decimal("10.000000"),
+                    )
+                ],
+            )
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            self.service.efetivar_pos_autorizacao(
+                proc2.id_sequencial,
+                financeiro_params={"data_vencimento": "10/04/2026-invalida"},
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_guarda_reemissao_nfe_ja_emitida_retorna_409(self):
+        proc = _criar_processo_padrao(self.service)
+        proc.status = models.StatusProcessoImportacaoEnum.nfe_emitida
+        self.db.commit()
+
+        with patch("app.core.service.importacao_service.NFeService") as mock_nfe_cls:
+            with self.assertRaises(HTTPException) as ctx:
+                self.service.emitir_nfe_importacao(proc.id_sequencial)
+            self.assertEqual(ctx.exception.status_code, 409)
+            mock_nfe_cls.assert_not_called()
+
+    def test_cancelamento_aborta_quando_sefaz_retorna_success_false(self):
+        proc = _criar_processo_padrao(self.service)
+        with patch("app.core.service.importacao_service.NFeService") as mock_nfe_cls:
+            mock_nfe_cls.return_value.emitir_nfe.return_value = {"success": True}
+            self.service.emitir_nfe_importacao(proc.id_sequencial)
+
+        pedido = self.db.query(models.Pedido).filter_by(id_empresa=1, id_sequencial=proc.id_pedido_nfe).first()
+        pedido.chave_acesso = "35260312345678000195550010000000011000000010"
+        pedido.protocolo_autorizacao = "135260000000001"
+        self.db.commit()
+
+        with patch("app.core.service.importacao_service.NFeService") as mock_nfe_cls:
+            mock_nfe_cls.return_value.cancelar_nfe.return_value = {
+                "success": False,
+                "error": "Rejeição SEFAZ: prazo expirado",
+            }
+            with self.assertRaises(HTTPException) as ctx:
+                self.service.cancelar_processo_importacao(proc.id_sequencial, justificativa="Teste falha SEFAZ")
+            self.assertEqual(ctx.exception.status_code, 400)
+
+        self.db.refresh(proc)
+        self.assertEqual(proc.status, models.StatusProcessoImportacaoEnum.nfe_emitida)
+        self.assertTrue(proc.estoque_movimentado)
+        self.assertTrue(proc.financeiro_gerado)
+
+    def test_preserva_primeiro_snapshot_custo_quando_dois_itens_mesmo_produto(self):
+        proc = self.service.criar_processo(
+            schemas.ProcessoImportacaoCreate(
+                numero_processo="IMP-2026-DUP-PROD",
+                modalidade=models.ModalidadeImportacaoEnum.DI,
+                id_fornecedor=10,
+                taxa_cambio=Decimal("5.0000"),
+                itens=[
+                    schemas.ProcessoImportacaoItemCreate(
+                        n_adicao=1,
+                        n_seq_adic=1,
+                        id_produto=101,
+                        quantidade=Decimal("2.0000"),
+                        valor_unitario_moeda=Decimal("30.000000"),
+                    ),
+                    schemas.ProcessoImportacaoItemCreate(
+                        n_adicao=1,
+                        n_seq_adic=2,
+                        id_produto=101,
+                        quantidade=Decimal("3.0000"),
+                        valor_unitario_moeda=Decimal("40.000000"),
+                    ),
+                ],
+            )
+        )
+        self.service.efetivar_pos_autorizacao(proc.id_sequencial)
+        self.db.refresh(proc)
+        self.assertEqual(Decimal(proc.custo_anterior_snapshot["101"]), Decimal("100.0000"))
+        for it in proc.itens:
+            self.assertEqual(Decimal(str(it.custo_anterior_snapshot)), Decimal("100.0000"))
+
