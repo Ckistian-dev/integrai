@@ -1,0 +1,228 @@
+import asyncio
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.core.db import models
+from app.core.service.meli_service import MeliService
+
+
+def _make_sqlite_session():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    models.MeliConfiguracao.__table__.create(bind=engine)
+    models.MeliCredentials.__table__.create(bind=engine)
+    models.Cadastro.__table__.create(bind=engine)
+    models.Produto.__table__.create(bind=engine)
+    models.Pedido.__table__.create(bind=engine)
+    Session = sessionmaker(bind=engine)
+    session = Session()
+    session.add(models.MeliConfiguracao(id_empresa=1))
+    session.commit()
+    return session
+
+
+class TestMeliDeliveryAddress(unittest.TestCase):
+    def setUp(self):
+        self.db = _make_sqlite_session()
+        self.service = MeliService(self.db, id_empresa=1)
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_masked_receiver_address_does_not_save_xxxxxxx(self):
+        """Campos mascarados como XXXXXXX pelo ML não devem ser salvos literalmente."""
+        shipment_details = {
+            "id": 48619952583,
+            "status": "pending",
+            "receiver_address": {
+                "street_name": "XXXXXXX",
+                "street_number": "XXXXXXX",
+                "comment": "XXXXXXX",
+                "zip_code": None,
+                "city": {"name": "Lauro de Freitas"},
+                "state": {"id": "BR-BA"},
+                "country": {"id": "BR"},
+                "neighborhood": {"name": "Portão"},
+            },
+        }
+        ml_order = {
+            "id": 2000016238689539,
+            "buyer": {"id": 999, "nickname": "RAPHAELMFFP", "first_name": "Raphael", "last_name": "Fracassi"},
+        }
+        billing_info = {"doc_type": "CPF", "doc_number": "82969060582"}
+
+        cliente = self.service._find_or_create_customer(ml_order, shipment_details, billing_info)
+        addr = self.service._extract_delivery_address(shipment_details, billing_info)
+
+        self.assertEqual(cliente.logradouro, "")
+        self.assertEqual(cliente.numero, "")
+        self.assertEqual(cliente.complemento, "")
+        self.assertEqual(cliente.cep, "")
+        self.assertEqual(cliente.cidade, "Lauro de Freitas")
+        self.assertEqual(cliente.estado, models.EstadoEnum.BA)
+        self.assertEqual(cliente.bairro, "Portão")
+
+        self.assertEqual(addr["logradouro"], "")
+        self.assertEqual(addr["numero"], "")
+        self.assertEqual(addr["complemento"], "")
+        self.assertEqual(addr["cep"], "")
+        self.assertEqual(addr["cidade"], "Lauro de Freitas")
+        self.assertEqual(addr["estado"], models.EstadoEnum.BA)
+        self.assertEqual(addr["bairro"], "Portão")
+
+    def test_masked_receiver_address_falls_back_to_billing_info(self):
+        """Quando receiver_address vem mascarado, deve usar endereço do billing_info como fallback."""
+        shipment_details = {
+            "id": 48619952583,
+            "status": "pending",
+            "receiver_address": {
+                "street_name": "XXXXXXX",
+                "street_number": "XXXXXXX",
+                "comment": "XXXXXXX",
+                "zip_code": None,
+                "city": {"name": "Lauro de Freitas"},
+                "state": {"id": "BR-BA"},
+                "country": {"id": "BR"},
+                "neighborhood": {"name": "Portão"},
+            },
+        }
+        billing_info = {
+            "doc_type": "CPF",
+            "doc_number": "82969060582",
+            "additional_info": [
+                {"type": "FIRST_NAME", "value": "Raphael"},
+                {"type": "LAST_NAME", "value": "Fracassi"},
+                {"type": "STREET_NAME", "value": "Avenida Santos Dumont"},
+                {"type": "STREET_NUMBER", "value": "6277"},
+                {"type": "COMMENT", "value": "Quadra c lote 9"},
+                {"type": "ZIP_CODE", "value": "42712-901"},
+                {"type": "NEIGHBORHOOD", "value": "Portão"},
+                {"type": "CITY_NAME", "value": "Lauro de Freitas"},
+                {"type": "STATE_NAME", "value": "BA"},
+            ],
+        }
+
+        addr = self.service._extract_delivery_address(shipment_details, billing_info)
+
+        self.assertEqual(addr["logradouro"], "Avenida Santos Dumont")
+        self.assertEqual(addr["numero"], "6277")
+        self.assertEqual(addr["complemento"], "Quadra c lote 9")
+        self.assertEqual(addr["cep"], "42712901")
+        self.assertEqual(addr["cidade"], "Lauro de Freitas")
+        self.assertEqual(addr["estado"], models.EstadoEnum.BA)
+        self.assertEqual(addr["bairro"], "Portão")
+
+    def test_none_subdicts_do_not_raise_attribute_error(self):
+        """Sub-objetos explícitos como None no JSON do ML não devem lançar AttributeError."""
+        shipment_details = {
+            "receiver_address": {
+                "street_name": "Rua Teste",
+                "street_number": "10",
+                "zip_code": "01001000",
+                "city": None,
+                "neighborhood": None,
+                "state": None,
+                "country": None,
+            }
+        }
+        addr = self.service._extract_delivery_address(shipment_details)
+        self.assertEqual(addr["logradouro"], "Rua Teste")
+        self.assertEqual(addr["numero"], "10")
+        self.assertEqual(addr["cep"], "01001000")
+        self.assertEqual(addr["cidade"], "")
+        self.assertEqual(addr["bairro"], "")
+        self.assertIsNone(addr["estado"])
+
+    def test_webhook_shipments_updates_masked_or_empty_pedido_address(self):
+        """Webhook de shipments deve preencher endereço do pedido quando ele estava vazio ou XXXXXXX."""
+        cliente = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=1,
+            cpf_cnpj="82969060582",
+            nome_razao="RAPHAEL FRACASSI",
+            tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            cep="",
+            logradouro="XXXXXXX",
+            numero="XXXXXXX",
+            complemento="XXXXXXX",
+            cidade="Lauro de Freitas",
+            estado=models.EstadoEnum.BA,
+            bairro="Portão",
+            situacao=True,
+        )
+        self.db.add(cliente)
+        self.db.flush()
+
+        pedido = models.Pedido(
+            id_empresa=1,
+            id_sequencial=10,
+            id_cliente=cliente.id_sequencial,
+            meli_order_id="2000016238689539",
+            meli_shipment_id="48619952583",
+            endereco_cep="",
+            endereco_logradouro="XXXXXXX",
+            endereco_numero="XXXXXXX",
+            endereco_complemento="XXXXXXX",
+            endereco_cidade="Lauro de Freitas",
+            endereco_estado=models.EstadoEnum.BA,
+            endereco_bairro="Portão",
+            meli_historico=[],
+        )
+        self.db.add(pedido)
+        self.db.commit()
+
+        mock_client = AsyncMock()
+        mock_ship_resp = MagicMock()
+        mock_ship_resp.status_code = 200
+        mock_ship_resp.json.return_value = {
+            "id": 48619952583,
+            "order_id": 2000016238689539,
+            "status": "ready_to_ship",
+            "substatus": "ready_to_print",
+            "logistic_type": "xd_drop_off",
+            "receiver_address": {
+                "street_name": "Avenida Santos Dumont",
+                "street_number": "6277",
+                "comment": "Quadra c lote 9 Referencia: lote C-09",
+                "zip_code": "42712901",
+                "city": {"name": "Lauro de Freitas"},
+                "state": {"id": "BR-BA"},
+                "country": {"id": "BR"},
+                "neighborhood": {"name": "Portão"},
+            },
+        }
+        mock_client.get.return_value = mock_ship_resp
+        mock_client.aclose = AsyncMock()
+
+        with patch.object(self.service, "get_client", new_callable=AsyncMock, return_value=mock_client):
+            res = asyncio.run(
+                self.service.process_meli_webhook(
+                    topic="shipments",
+                    resource="/shipments/48619952583",
+                    user_id_ml=1017205802,
+                )
+            )
+
+        self.assertEqual(res["status"], "success")
+        self.db.refresh(pedido)
+        self.db.refresh(cliente)
+
+        self.assertEqual(pedido.endereco_cep, "42712901")
+        self.assertEqual(pedido.endereco_logradouro, "Avenida Santos Dumont")
+        self.assertEqual(pedido.endereco_numero, "6277")
+        self.assertEqual(pedido.endereco_complemento, "Quadra c lote 9 Referencia: lote C-09")
+        self.assertEqual(pedido.endereco_cidade, "Lauro de Freitas")
+        self.assertEqual(pedido.endereco_estado, models.EstadoEnum.BA)
+        self.assertEqual(pedido.endereco_bairro, "Portão")
+
+        self.assertEqual(cliente.cep, "42712901")
+        self.assertEqual(cliente.logradouro, "Avenida Santos Dumont")
+        self.assertEqual(cliente.numero, "6277")
+        self.assertEqual(cliente.complemento, "Quadra c lote 9 Referencia: lote C-09")
+
+
+if __name__ == "__main__":
+    unittest.main()

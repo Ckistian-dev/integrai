@@ -205,24 +205,182 @@ class MeliService:
         if not self.credentials:
             logger.info(f"Empresa {self.id_empresa} possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).")
 
+    _CADASTRO_ADDR_FIELDS = {
+        'cep': 'cep',
+        'logradouro': 'logradouro',
+        'numero': 'numero',
+        'complemento': 'complemento',
+        'cidade': 'cidade',
+        'estado': 'estado',
+        'bairro': 'bairro',
+    }
+
+    _PEDIDO_ADDR_FIELDS = {
+        'cep': 'endereco_cep',
+        'logradouro': 'endereco_logradouro',
+        'numero': 'endereco_numero',
+        'complemento': 'endereco_complemento',
+        'cidade': 'endereco_cidade',
+        'estado': 'endereco_estado',
+        'bairro': 'endereco_bairro',
+    }
+
+    @staticmethod
+    def _is_masked_address_value(value) -> bool:
+        """Retorna True se o valor for vazio ou mascarado pelo Mercado Livre (ex: 'XXXXXXX')."""
+        if value is None:
+            return True
+        s = str(value).strip()
+        if not s:
+            return True
+        return all(ch in ('X', 'x', '*') for ch in s)
+
+    @classmethod
+    def _clean_address_value(cls, value, max_len: int = 255) -> str:
+        """Sanitiza um campo textual de endereço, descartando valores mascarados."""
+        if cls._is_masked_address_value(value):
+            return ''
+        return str(value).strip()[:max_len]
+
+    @classmethod
+    def _clean_cep(cls, value) -> str:
+        """Extrai apenas dígitos do CEP se o valor não estiver mascarado."""
+        if cls._is_masked_address_value(value):
+            return ''
+        return "".join(filter(str.isdigit, str(value)))[:9]
+
     def _extract_state_code(self, address_data: dict) -> models.EstadoEnum:
-        """Extrai e valida o código do estado (UF) de um endereço do ML"""
-        state_id = address_data.get('state', {}).get('id') or ''
-        country_id = address_data.get('country', {}).get('id') or 'BR'
-        
+        """Extrai e valida o código do estado (UF) de um endereço do ML."""
+        if not isinstance(address_data, dict):
+            return None
+        state_obj = address_data.get('state')
+        country_obj = address_data.get('country')
+        state_id = (state_obj.get('id') if isinstance(state_obj, dict) else state_obj) or ''
+        country_id = (country_obj.get('id') if isinstance(country_obj, dict) else country_obj) or 'BR'
+
         # Se for exterior, mapeia para EX
         if country_id != 'BR':
             return models.EstadoEnum.EX
-            
-        if not state_id:
+
+        if not state_id or self._is_masked_address_value(state_id):
             return None
-            
+
         # Pega os últimos 2 caracteres (ex: BR-SP -> SP ou simplesmente SP)
-        extracted = str(state_id)[-2:].upper()
+        extracted = str(state_id).strip()[-2:].upper()
         if extracted in models.EstadoEnum.__members__:
             return models.EstadoEnum[extracted]
-            
+
         return None
+
+    def _extract_billing_address(self, billing_info: dict) -> dict:
+        """Extrai endereço fiscal (não mascarado) do payload de billing_info do ML."""
+        if not isinstance(billing_info, dict) or not billing_info:
+            return {}
+
+        info_map = {}
+        add_info = billing_info.get('additional_info') or []
+        if isinstance(add_info, list):
+            for entry in add_info:
+                if isinstance(entry, dict) and entry.get('type'):
+                    info_map[str(entry['type']).upper()] = entry.get('value')
+
+        addr_obj = billing_info.get('address') if isinstance(billing_info.get('address'), dict) else {}
+
+        state_raw = info_map.get('STATE_NAME') or (
+            addr_obj.get('state', {}).get('id') if isinstance(addr_obj.get('state'), dict) else addr_obj.get('state')
+        )
+        estado = None
+        if state_raw and not self._is_masked_address_value(state_raw):
+            state_clean = str(state_raw).strip().upper()
+            if len(state_clean) == 2 and state_clean in models.EstadoEnum.__members__:
+                estado = models.EstadoEnum[state_clean]
+            elif state_clean.startswith('BR-') and state_clean[-2:] in models.EstadoEnum.__members__:
+                estado = models.EstadoEnum[state_clean[-2:]]
+
+        city_obj = addr_obj.get('city')
+        neighborhood_obj = addr_obj.get('neighborhood')
+
+        return {
+            'cep': self._clean_cep(info_map.get('ZIP_CODE') or addr_obj.get('zip_code')),
+            'logradouro': self._clean_address_value(info_map.get('STREET_NAME') or addr_obj.get('street_name'), 255),
+            'numero': self._clean_address_value(info_map.get('STREET_NUMBER') or addr_obj.get('street_number'), 20),
+            'complemento': self._clean_address_value(info_map.get('COMMENT') or addr_obj.get('comment'), 255),
+            'cidade': self._clean_address_value(
+                info_map.get('CITY_NAME') or (city_obj.get('name') if isinstance(city_obj, dict) else None), 255
+            ),
+            'estado': estado,
+            'bairro': self._clean_address_value(
+                info_map.get('NEIGHBORHOOD') or (neighborhood_obj.get('name') if isinstance(neighborhood_obj, dict) else None), 255
+            ),
+        }
+
+    def _extract_delivery_address(self, shipment_details: dict, billing_info: dict = None) -> dict:
+        """Extrai endereço de entrega do shipment, descartando mascaramentos e usando billing_info como fallback."""
+        details = shipment_details if isinstance(shipment_details, dict) else {}
+        shipping_addr = details.get('receiver_address')
+        if not isinstance(shipping_addr, dict):
+            dest = details.get('destination')
+            shipping_addr = dest.get('shipping_address') if isinstance(dest, dict) else {}
+        if not isinstance(shipping_addr, dict):
+            shipping_addr = {}
+
+        city_obj = shipping_addr.get('city')
+        neighborhood_obj = shipping_addr.get('neighborhood')
+
+        addr = {
+            'cep': self._clean_cep(shipping_addr.get('zip_code')),
+            'logradouro': self._clean_address_value(shipping_addr.get('street_name'), 255),
+            'numero': self._clean_address_value(shipping_addr.get('street_number'), 20),
+            'complemento': self._clean_address_value(shipping_addr.get('comment'), 255),
+            'cidade': self._clean_address_value(city_obj.get('name') if isinstance(city_obj, dict) else None, 255),
+            'estado': self._extract_state_code(shipping_addr),
+            'bairro': self._clean_address_value(
+                neighborhood_obj.get('name') if isinstance(neighborhood_obj, dict) else None, 255
+            ),
+        }
+
+        if billing_info:
+            billing_addr = self._extract_billing_address(billing_info)
+            for key, fallback_val in billing_addr.items():
+                if not addr.get(key) and fallback_val:
+                    addr[key] = fallback_val
+
+        return addr
+
+    def _sync_delivery_address_from_shipment(self, pedido, shipment_details: dict, billing_info: dict = None) -> bool:
+        """Atualiza endereço de entrega no Pedido (e no Cadastro) caso esteja vazio ou mascarado."""
+        if not pedido or not isinstance(shipment_details, dict):
+            return False
+        addr = self._extract_delivery_address(shipment_details, billing_info)
+        if not any(addr.values()):
+            return False
+        updated_pedido = self._apply_address_to_record(pedido, addr, self._PEDIDO_ADDR_FIELDS)
+        if updated_pedido:
+            logger.info(f"Endereço de entrega do Pedido ERP #{pedido.id} atualizado a partir do shipment ML.")
+        id_cliente = getattr(pedido, 'id_cliente', None)
+        if isinstance(id_cliente, int):
+            cliente_erp = self.db.query(models.Cadastro).filter(
+                models.Cadastro.id_sequencial == id_cliente,
+                models.Cadastro.id_empresa == self.id_empresa
+            ).first()
+            if self._apply_address_to_record(cliente_erp, addr, self._CADASTRO_ADDR_FIELDS):
+                logger.info(f"Endereço do Cliente ERP #{cliente_erp.id} atualizado a partir do shipment ML.")
+        return updated_pedido
+
+    def _apply_address_to_record(self, record, addr: dict, field_map: dict) -> bool:
+        """Preenche campos de endereço vazios ou mascarados em um modelo (Pedido ou Cadastro)."""
+        if not record or not addr:
+            return False
+        updated = False
+        for addr_key, model_attr in field_map.items():
+            new_val = addr.get(addr_key)
+            if not new_val:
+                continue
+            current_val = getattr(record, model_attr, None)
+            if current_val is None or (addr_key != 'estado' and self._is_masked_address_value(current_val)):
+                setattr(record, model_attr, new_val)
+                updated = True
+        return updated
 
     async def get_auth_url(self):
         """Gera URL para iniciar OAuth com PKCE"""
@@ -503,12 +661,21 @@ class MeliService:
             models.Cadastro.id_empresa == self.id_empresa
         ).first()
 
+        addr = self._extract_delivery_address(shipment_details, billing_info)
+
         if cliente:
             logger.info(f"Cliente {doc_number} já existe no ERP para empresa {self.id_empresa}")
+            if self._apply_address_to_record(cliente, addr, self._CADASTRO_ADDR_FIELDS):
+                try:
+                    self.db.commit()
+                    self.db.refresh(cliente)
+                except Exception:
+                    self.db.rollback()
+                    raise
             return cliente
 
         # 3. Se não existe, cria novo
-        shipping_addr = shipment_details.get('receiver_address', {})
+        shipping_addr = (shipment_details or {}).get('receiver_address') or {}
         
         # --- NOVA LÓGICA: DADOS DO COMPRADOR ---
         nome_completo = None
@@ -572,13 +739,13 @@ class MeliService:
             telefone="".join(filter(str.isdigit, str(shipping_addr.get('receiver_phone') or '')))[:20],
             
             # Endereço
-            cep="".join(filter(str.isdigit, str(shipping_addr.get('zip_code') or '')))[:9],
-            logradouro=(shipping_addr.get('street_name') or '')[:255],
-            numero=str(shipping_addr.get('street_number') or '')[:20],
-            complemento=(shipping_addr.get('comment') or '')[:255],
-            cidade=(shipping_addr.get('city', {}).get('name') or '')[:255],
-            estado=self._extract_state_code(shipping_addr),
-            bairro=(shipping_addr.get('neighborhood', {}).get('name') or '')[:255],
+            cep=addr['cep'],
+            logradouro=addr['logradouro'],
+            numero=addr['numero'],
+            complemento=addr['complemento'],
+            cidade=addr['cidade'],
+            estado=addr['estado'],
+            bairro=addr['bairro'],
             
             indicador_ie=CadastroIndicadorIEEnum.nao_contribuinte,
             situacao=True
@@ -1224,7 +1391,7 @@ class MeliService:
         data_ml = datetime.fromisoformat(ml_order['date_created'].replace('Z', '+00:00'))
         
         # Pega os dados do envio que já foram buscados
-        shipping_addr = shipment_details.get('receiver_address', {})
+        addr = self._extract_delivery_address(shipment_details, billing_info)
         
         novo_pedido = models.Pedido(
             id_empresa=self.id_empresa,
@@ -1258,13 +1425,13 @@ class MeliService:
             id_transportadora=transportadora_id,
             
             # --- ENDEREÇO DE ENTREGA IMPORTADO DO ML ---
-            endereco_cep="".join(filter(str.isdigit, str(shipping_addr.get('zip_code') or '')))[:9],
-            endereco_logradouro=(shipping_addr.get('street_name') or '')[:255],
-            endereco_numero=str(shipping_addr.get('street_number') or '')[:20],
-            endereco_complemento=(shipping_addr.get('comment') or '')[:255],
-            endereco_cidade=(shipping_addr.get('city', {}).get('name') or '')[:255],
-            endereco_estado=self._extract_state_code(shipping_addr),
-            endereco_bairro=(shipping_addr.get('neighborhood', {}).get('name') or '')[:255],
+            endereco_cep=addr['cep'],
+            endereco_logradouro=addr['logradouro'],
+            endereco_numero=addr['numero'],
+            endereco_complemento=addr['complemento'],
+            endereco_cidade=addr['cidade'],
+            endereco_estado=addr['estado'],
+            endereco_bairro=addr['bairro'],
             
             # Veículo (ML não fornece placa, deixamos NULL)
             veiculo_placa=None, 
@@ -1730,6 +1897,9 @@ class MeliService:
                     pedido.meli_status_envio = str(status_display)
                 if logistic_type and not pedido.meli_logistic_type:
                     pedido.meli_logistic_type = str(logistic_type)
+
+                # Atualiza endereço de entrega se estava vazio ou mascarado (ex: 'XXXXXXX' antes do ready_to_ship)
+                self._sync_delivery_address_from_shipment(pedido, shipment_details)
 
                 # Sincroniza situacao caso o status no ML já esteja em estágio avançado
                 if current_status == 'delivered':
@@ -2622,6 +2792,9 @@ class MeliService:
                     pedido.meli_tracking_number = str(tracking_number)
                 if logistic_type and not pedido.meli_logistic_type:
                     pedido.meli_logistic_type = str(logistic_type)
+
+                # Atualiza endereço de entrega se estava vazio ou mascarado (ex: 'XXXXXXX' antes do ready_to_ship)
+                self._sync_delivery_address_from_shipment(pedido, ship_data)
 
                 # Atualiza datas de despacho / entrega e situação do pedido
                 if ml_status in ['delivered']:

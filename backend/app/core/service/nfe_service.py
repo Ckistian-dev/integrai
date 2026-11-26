@@ -4098,6 +4098,16 @@ class NFeService:
 
                     xml_str = etree.tostring(nfe_proc, encoding="unicode")
 
+                    # Preserva histórico da NF-e anterior (ex.: cancelada) antes de sobrescrever,
+                    # evitando perder a chave/número que continuam registrados na SEFAZ.
+                    if pedido.chave_acesso and pedido.chave_acesso != chNFe:
+                        nota_anterior = (
+                            f"[NF-e anterior: nº {pedido.numero_nf} | chave {pedido.chave_acesso} | "
+                            f"protocolo {pedido.protocolo_autorizacao} | {pedido.status_sefaz}]"
+                        )
+                        pedido.observacao = f"{pedido.observacao} | {nota_anterior}" if pedido.observacao else nota_anterior
+                        logger.warning(f"[NFe] Reemissão no Pedido #{pedido_id}: {nota_anterior}")
+
                     # Atualiza Pedido
                     pedido.chave_acesso = chNFe
                     pedido.protocolo_autorizacao = nProt
@@ -6089,7 +6099,7 @@ class NFeService:
                 )
             else:
                 log_warning(
-                    "NFE", "nfe_service", "inutilizar_numeracao",
+                    "NFE", "nfe_service", "inutilizar_numeracao", NfeErrorCode.INUTILIZACAO_FAILED,
                     f"SEFAZ retornou não homologado para inutilização: cStat {cstat} - {xmotivo}",
                     {"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final, "cstat": cstat}
                 )

@@ -104,6 +104,17 @@ const ModalInutilizarNFe = ({
       const protocolo = data.protocolo || data.nProt || '';
       const xMotivo = data.xmotivo || data.xMotivo || 'Numeração inutilizada com sucesso';
 
+      if (data.sucesso === false) {
+        const hint = String(data.cstat) === '241'
+          ? ' Esta numeração já foi utilizada na SEFAZ (autorizada/cancelada) e não pode ser inutilizada. Consulte a NF-e no portal da SEFAZ.'
+          : '';
+        toast.error(`SEFAZ rejeitou a inutilização (cStat ${data.cstat || '?'}): ${xMotivo}.${hint}`);
+        if (onSuccess) {
+          onSuccess(data); // atualiza histórico, que registra a tentativa rejeitada
+        }
+        return;
+      }
+
       toast.success(
         protocolo
           ? `${xMotivo}! Protocolo: ${protocolo}`

@@ -1063,6 +1063,8 @@ class ShopeeService:
 
         # Mapeia Pagamento e Situação
         pagamento_enum, pagamento_desc = self._map_payment_method(order_data.get('payment_method'))
+        caixa_padrao = getattr(self.config, 'caixa_padrao', None)
+        ind_pag = 1 if pagamento_enum.value in ['03', '05', '14', '15'] else 0
         situacao_erp = self._map_shopee_status_to_erp(order_data.get('order_status'))
 
         # Trata Datas
@@ -1096,7 +1098,7 @@ class ShopeeService:
             id_vendedor=self.config.vendedor_padrao_id,
             id_transportadora=carrier_erp.id_sequencial if carrier_erp else None,
             situacao=situacao_erp,
-            caixa_destino_origem=self.config.caixa_padrao,
+            caixa_destino_origem=caixa_padrao,
             data_orcamento=dt_pedido.date(),
             data_pedido=dt_pedido.date(),
             data_validade=dt_pedido.date(),
@@ -1138,9 +1140,11 @@ class ShopeeService:
             pagamento=pagamento_enum,
             pagamento_descricao=pagamento_desc,
             pagamentos=[{
-                "forma": pagamento_enum.value,
-                "descricao": pagamento_desc,
-                "valor": total_com_descontos
+                "pagamento": pagamento_enum.value,
+                "pagamento_descricao": pagamento_desc,
+                "caixa_destino_origem": caixa_padrao or "",
+                "valor": total_com_descontos,
+                "ind_pag": ind_pag
             }],
 
             # --- ITENS E OBSERVAÇÕES ---
