@@ -31,13 +31,21 @@ test('getDefaultSortForModel preserves id_sequencial/id desc for pedidos and oth
   );
 });
 
-test('normalizeLoadedSortForModel falls back to create_time desc when tiktok_pedidos saved sort uses id, id_sequencial, or is empty', () => {
+test('normalizeLoadedSortForModel ALWAYS resets tiktok_pedidos initial loaded sort to create_time desc', () => {
   assert.deepEqual(
     normalizeLoadedSortForModel('tiktok_pedidos', [{ field: 'id', direction: 'desc' }], false),
     [{ field: 'create_time', direction: 'desc' }],
   );
   assert.deepEqual(
-    normalizeLoadedSortForModel('tiktok_pedidos', [{ field: 'id_sequencial', direction: 'desc' }], false),
+    normalizeLoadedSortForModel('tiktok_pedidos', [{ field: 'id_sequencial', direction: 'desc' }], true),
+    [{ field: 'create_time', direction: 'desc' }],
+  );
+  assert.deepEqual(
+    normalizeLoadedSortForModel('tiktok_pedidos', [{ field: 'payment_amount', direction: 'asc' }], false),
+    [{ field: 'create_time', direction: 'desc' }],
+  );
+  assert.deepEqual(
+    normalizeLoadedSortForModel('tiktok_pedidos', [{ field: 'order_status', direction: 'desc' }], false),
     [{ field: 'create_time', direction: 'desc' }],
   );
   assert.deepEqual(
@@ -47,13 +55,6 @@ test('normalizeLoadedSortForModel falls back to create_time desc when tiktok_ped
   assert.deepEqual(
     normalizeLoadedSortForModel('tiktok_pedidos', null, false),
     [{ field: 'create_time', direction: 'desc' }],
-  );
-});
-
-test('normalizeLoadedSortForModel preserves explicit non-default sort for tiktok_pedidos', () => {
-  assert.deepEqual(
-    normalizeLoadedSortForModel('tiktok_pedidos', [{ field: 'payment_amount', direction: 'asc' }], false),
-    [{ field: 'payment_amount', direction: 'asc' }],
   );
 });
 

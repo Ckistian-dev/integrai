@@ -453,7 +453,7 @@ def test_list_orders_calls_v202309_search_normalizes_and_detects_duplicates():
                 },
                 {
                     "id": "TT-300",
-                    "status": "UNPAID",
+                    "status": "DELIVERED",
                     "create_time": 1700000500,
                     "payment": {"total_amount": "55.50"},
                 },
@@ -493,7 +493,17 @@ def test_list_orders_calls_v202309_search_normalizes_and_detects_duplicates():
 
     status_filter = next(f for f in result["extra"]["available_filters"] if f["value"] == "order_status")
     status_values = {opt["value"] for opt in status_filter["options"]}
-    assert {"UNPAID", "AWAITING_SHIPMENT", "AWAITING_COLLECTION", "IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"}.issubset(status_values)
+    assert {
+        "ON_HOLD",
+        "AWAITING_SHIPMENT",
+        "PARTIALLY_SHIPPING",
+        "AWAITING_COLLECTION",
+        "IN_TRANSIT",
+        "DELIVERED",
+        "COMPLETED",
+    }.issubset(status_values)
+    assert "UNPAID" not in status_values
+    assert "CANCELLED" not in status_values
 
 
 def test_import_order_handles_missing_email_and_masked_address_and_populates_tiktok_fields():
@@ -1099,7 +1109,7 @@ def test_list_orders_filters_date_range_search_term_and_boolean():
         },
         {
             "id": "TT-4",
-            "status": "CANCELLED",
+            "status": "DELIVERED",
             "create_time": "2026-12-06T00:10:00Z",
             "payment": {"total_amount": "500.00"},
             "payment_method_name": "PIX",
@@ -1137,7 +1147,7 @@ def test_list_orders_filters_date_range_search_term_and_boolean():
     res_pm, _ = _run_list(search_term="credit")
     assert [i["id"] for i in res_pm["items"]] == ["TT-2"]
 
-    res_status_term, _ = _run_list(search_term="cancelled")
+    res_status_term, _ = _run_list(search_term="delivered")
     assert [i["id"] for i in res_status_term["items"]] == ["TT-4"]
 
     res_name, _ = _run_list(search_term="joão")
@@ -1232,7 +1242,6 @@ def test_endpoint_tiktok_pedidos_preserves_403_and_passes_sort_params():
 
     assert fields_by_name["order_status"].type == "select"
     expected_statuses = {
-        "UNPAID",
         "ON_HOLD",
         "AWAITING_SHIPMENT",
         "PARTIALLY_SHIPPING",
@@ -1240,7 +1249,6 @@ def test_endpoint_tiktok_pedidos_preserves_403_and_passes_sort_params():
         "IN_TRANSIT",
         "DELIVERED",
         "COMPLETED",
-        "CANCELLED",
     }
     assert {opt["value"] for opt in fields_by_name["order_status"].options} == expected_statuses
 
@@ -1333,7 +1341,7 @@ def test_list_orders_supports_comma_separated_dropdown_filters_and_numeric_range
         },
         {
             "id": "TT-3",
-            "status": "CANCELLED",
+            "status": "DELIVERED",
             "create_time": "2026-12-05T23:50:00Z",
             "payment": {"total_amount": "80.00"},
         },
@@ -1374,7 +1382,7 @@ def test_list_orders_supports_comma_separated_dropdown_filters_and_numeric_range
 
     # 3) Comma-separated neq / in também funciona
     res_neq, _ = _run(
-        filters=[{"field": "order_status", "operator": "neq", "value": "AWAITING_SHIPMENT,CANCELLED"}]
+        filters=[{"field": "order_status", "operator": "neq", "value": "AWAITING_SHIPMENT,DELIVERED"}]
     )
     assert [i["id"] for i in res_neq["items"]] == ["TT-2"]
 
@@ -1724,3 +1732,283 @@ def test_process_webhook_invoice_status_change_topic_36():
     assert pedido.tiktok_historico[1]["invoice_status"] == "INVALID"
     assert pedido.tiktok_historico[1]["invalid_reason"] == "CNPJ_NOT_MATCH"
     db2.commit.assert_called_once()
+
+
+def test_list_orders_excludes_unpaid_and_cancelled_and_paginates_past_excluded():
+    cfg = _make_config(shop_cipher="cipher_1", filtros_padrao=None)
+    db = MagicMock()
+    cfg_query = MagicMock()
+    cfg_query.filter.return_value.first.return_value = cfg
+    dup_query = MagicMock()
+    dup_query.filter.return_value.all.return_value = []
+    db.query.side_effect = [cfg_query, dup_query]
+
+    svc = TiktokService(db, id_empresa=1)
+
+    page1_resp = MagicMock()
+    page1_resp.status_code = 200
+    page1_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "next_page_token": "cursor_2",
+            "total_count": 50,
+            "orders": [
+                {"id": "TT-U1", "status": "UNPAID", "create_time": 1700000500, "payment": {"total_amount": "10.00"}},
+                {"id": "TT-C1", "status": "CANCELLED", "create_time": 1700000400, "payment": {"total_amount": "20.00"}},
+                {"id": "TT-OK1", "status": "AWAITING_SHIPMENT", "create_time": 1700000100, "payment": {"total_amount": "30.00"}},
+            ],
+        },
+    }
+
+    page2_resp = MagicMock()
+    page2_resp.status_code = 200
+    page2_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "total_count": 50,
+            "orders": [
+                {"id": "TT-U2", "status": "unpaid", "create_time": 1700000300, "payment": {"total_amount": "40.00"}},
+                {"id": "TT-OK2", "status": "COMPLETED", "create_time": 1700000200, "payment": {"total_amount": "50.00"}},
+            ],
+        },
+    }
+
+    with patch(
+        "app.core.service.tiktok_service.requests.request",
+        side_effect=[page1_resp, page2_resp],
+    ) as mock_req:
+        result = svc.list_orders(limit=2, offset=0)
+
+    assert mock_req.call_count == 2
+    assert [i["id"] for i in result["items"]] == ["TT-OK2", "TT-OK1"]
+    assert result["total_count"] == 2
+
+    # Quando next_page_token ainda existe mas houve exclusões, não deve usar api_total_count inflado
+    db2 = MagicMock()
+    cfg_q2 = MagicMock()
+    cfg_q2.filter.return_value.first.return_value = cfg
+    dup_q2 = MagicMock()
+    dup_q2.filter.return_value.all.return_value = []
+    db2.query.side_effect = [cfg_q2, dup_q2]
+    svc2 = TiktokService(db2, id_empresa=1)
+
+    with patch(
+        "app.core.service.tiktok_service.requests.request",
+        return_value=page1_resp,
+    ):
+        result_limit1 = svc2.list_orders(limit=1, offset=0)
+
+    assert [i["id"] for i in result_limit1["items"]] == ["TT-OK1"]
+    assert result_limit1["total_count"] == 1
+
+
+def test_normalize_uf_and_extract_region_field_with_district_info():
+    assert TiktokService._normalize_uf("Rio Grande do Sul") == "RS"
+    assert TiktokService._normalize_uf("RIO GRANDE DO SUL") == "RS"
+    assert TiktokService._normalize_uf("São Paulo") == "SP"
+    assert TiktokService._normalize_uf("Pernambuco") == "PE"
+    assert TiktokService._normalize_uf("Paraná") == "PR"
+    assert TiktokService._normalize_uf("Distrito Federal") == "DF"
+    assert TiktokService._normalize_uf("BR-RS") == "RS"
+    assert TiktokService._normalize_uf("rs") == "RS"
+    assert TiktokService._normalize_uf("EX") == "EX"
+    assert TiktokService._normalize_uf("Estado Desconhecido") is None
+    assert TiktokService._normalize_uf("") is None
+    assert TiktokService._normalize_uf(None) is None
+
+    addr_district_info = {
+        "district_info": [
+            {"address_level": "L0", "address_level_name": "COUNTRY", "address_name": "Brasil"},
+            {"address_level": "L1", "address_level_name": "STATE", "address_name": "Rio Grande do Sul", "iso_code": "BR-RS"},
+            {"address_level": "L2", "address_level_name": "CITY", "address_name": "Porto Alegre"},
+            {"address_level": "L3", "address_level_name": "DISTRICT", "address_name": "Costa e Silva"},
+        ]
+    }
+    assert TiktokService._extract_region_field(addr_district_info, "state") == "RS"
+    assert TiktokService._extract_region_field(addr_district_info, "city") == "Porto Alegre"
+    assert TiktokService._extract_region_field(addr_district_info, "district") == "Costa e Silva"
+
+    addr_levels_only = {
+        "district_info": [
+            {"address_level": "L1", "address_name": "Pernambuco"},
+            {"address_level": "L2", "address_name": "Recife"},
+            {"address_level": "L4", "address_name": "Santo Amaro"},
+        ]
+    }
+    assert TiktokService._extract_region_field(addr_levels_only, "state") == "PE"
+    assert TiktokService._extract_region_field(addr_levels_only, "city") == "Recife"
+    assert TiktokService._extract_region_field(addr_levels_only, "district") == "Santo Amaro"
+
+
+def test_import_order_brazilian_address_real_production_cases_and_customer_fields():
+    def _run_import(order_payload):
+        cfg = _make_config(
+            shop_cipher="cipher_1",
+            vendedor_padrao_id=5,
+            situacao_pedido_inicial="orcamento",
+        )
+        db = MagicMock()
+        cfg_q = MagicMock()
+        cfg_q.filter.return_value.first.return_value = cfg
+        dup_q = MagicMock()
+        dup_q.filter.return_value.first.return_value = None
+        prod_q = MagicMock()
+        prod_q.filter.return_value.first.return_value = None
+        db.query.side_effect = [cfg_q, dup_q, prod_q]
+
+        added_objs = []
+        db.add.side_effect = lambda obj: added_objs.append(obj)
+
+        def _refresh_side_effect(obj):
+            if getattr(obj, "id", None) is None:
+                obj.id = 200
+            if isinstance(obj, models.Cadastro):
+                obj.id_sequencial = 55
+            if isinstance(obj, models.Produto):
+                obj.id_sequencial = 77
+
+        db.refresh.side_effect = _refresh_side_effect
+        svc = TiktokService(db, id_empresa=1)
+
+        detail_resp = MagicMock()
+        detail_resp.status_code = 200
+        detail_resp.json.return_value = {"code": 0, "data": {"orders": [order_payload]}}
+
+        with patch("app.core.service.tiktok_service.requests.request", return_value=detail_resp):
+            pedido, _ = svc.import_order(order_payload["id"])
+
+        cliente = next(o for o in added_objs if isinstance(o, models.Cadastro))
+        return pedido, cliente
+
+    # Caso real 1: Pedido 587644593307879338 (logradouro 36 chars em address_line2, bairro em address_line1)
+    pedido1, cliente1 = _run_import({
+        "id": "587644593307879338",
+        "status": "AWAITING_SHIPMENT",
+        "buyer_email": None,
+        "line_items": [{"seller_sku": "SKU-BR-1", "product_name": "Item 1", "sale_price": "100.00"}],
+        "payment": {"total_amount": "100.00", "shipping_fee": "0.00"},
+        "recipient_address": {
+            "name": "Cliente RS",
+            "postal_code": "91150247",
+            "address_line1": "Costa e Silva",
+            "address_line2": "Rua Marcos Antônio Silva dos Santos",
+            "district_info": [
+                {"address_level": "L1", "address_level_name": "STATE", "address_name": "Rio Grande do Sul"},
+                {"address_level": "L2", "address_level_name": "CITY", "address_name": "Porto Alegre"},
+                {"address_level": "L3", "address_level_name": "DISTRICT", "address_name": "Costa e Silva"},
+            ],
+        },
+    })
+    assert pedido1.endereco_cep == "91150247"
+    assert pedido1.endereco_estado == "RS"
+    assert pedido1.endereco_cidade == "Porto Alegre"
+    assert pedido1.endereco_bairro == "Costa e Silva"
+    assert pedido1.endereco_logradouro == "Rua Marcos Antônio Silva dos Santos"
+    assert pedido1.endereco_numero == "S/N"
+    assert len(pedido1.endereco_numero) <= 20
+    assert cliente1.estado == "RS"
+    assert cliente1.cidade == "Porto Alegre"
+    assert cliente1.bairro == "Costa e Silva"
+    assert cliente1.logradouro == "Rua Marcos Antônio Silva dos Santos"
+    assert cliente1.numero == "S/N"
+
+    # Caso real 2: Pedido 587625113231001158 (47 chars em address_line2 com vírgula + complemento)
+    pedido2, cliente2 = _run_import({
+        "id": "587625113231001158",
+        "status": "AWAITING_SHIPMENT",
+        "buyer_email": None,
+        "line_items": [{"seller_sku": "SKU-BR-2", "product_name": "Item 2", "sale_price": "120.00"}],
+        "payment": {"total_amount": "120.00", "shipping_fee": "0.00"},
+        "recipient_address": {
+            "name": "Cliente PE",
+            "postal_code": "50040180",
+            "address_line1": "Santo Amaro",
+            "address_line2": "Rua Dois de Julho, edifício jardins da aurora",
+            "district_info": [
+                {"address_level": "L1", "address_level_name": "STATE", "address_name": "Pernambuco"},
+                {"address_level": "L2", "address_level_name": "CITY", "address_name": "Recife"},
+                {"address_level": "L3", "address_level_name": "DISTRICT", "address_name": "Santo Amaro"},
+            ],
+        },
+    })
+    assert pedido2.endereco_cep == "50040180"
+    assert pedido2.endereco_estado == "PE"
+    assert pedido2.endereco_cidade == "Recife"
+    assert pedido2.endereco_bairro == "Santo Amaro"
+    assert pedido2.endereco_logradouro == "Rua Dois de Julho"
+    assert pedido2.endereco_complemento == "edifício jardins da aurora"
+    assert pedido2.endereco_numero == "S/N"
+    assert len(pedido2.endereco_numero) <= 20
+    assert cliente2.complemento == "edifício jardins da aurora"
+    assert cliente2.numero == "S/N"
+
+    # Caso 3: BR layout com logradouro, número e complemento em address_line2/3/4
+    parsed3 = TiktokService._parse_tiktok_address({
+        "postal_code": "01310-100",
+        "address_line1": "Bela Vista",
+        "address_line2": "Avenida Paulista, 1578, Conj. 42",
+        "district_info": [
+            {"address_level_name": "STATE", "address_name": "São Paulo"},
+            {"address_level_name": "CITY", "address_name": "São Paulo"},
+        ],
+    })
+    assert parsed3["cep"] == "01310100"
+    assert parsed3["estado"] == "SP"
+    assert parsed3["cidade"] == "São Paulo"
+    assert parsed3["bairro"] == "Bela Vista"
+    assert parsed3["logradouro"] == "Avenida Paulista"
+    assert parsed3["numero"] == "1578"
+    assert parsed3["complemento"] == "Conj. 42"
+
+    # Caso 4: Layout legado com address_line2 longo (> 20 chars) não pode estourar VARCHAR(20)
+    parsed4 = TiktokService._parse_tiktok_address({
+        "postal_code": "01001-000",
+        "address_line1": "Rua das Palmeiras",
+        "address_line2": "1234 Bloco Residencial Muito Comprido Mesmo",
+        "region_info": [
+            {"address_level_name": "STATE", "address_name": "SP"},
+            {"address_level_name": "CITY", "address_name": "São Paulo"},
+        ],
+    })
+    assert parsed4["logradouro"] == "Rua das Palmeiras"
+    assert len(parsed4["numero"]) <= 20
+    assert parsed4["numero"].startswith("1234")
+    assert parsed4["complemento"] is not None
+
+
+def test_import_order_calls_rollback_on_unexpected_exception():
+    cfg = _make_config(
+        shop_cipher="cipher_1",
+        vendedor_padrao_id=5,
+        situacao_pedido_inicial="orcamento",
+    )
+    db = MagicMock()
+    cfg_q = MagicMock()
+    cfg_q.filter.return_value.first.return_value = cfg
+    dup_q = MagicMock()
+    dup_q.filter.return_value.first.return_value = None
+    db.query.side_effect = [cfg_q, dup_q]
+    db.commit.side_effect = RuntimeError("DB truncation error")
+
+    svc = TiktokService(db, id_empresa=1)
+    detail_resp = MagicMock()
+    detail_resp.status_code = 200
+    detail_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "orders": [
+                {
+                    "id": "TT-ERR-1",
+                    "status": "AWAITING_SHIPMENT",
+                    "recipient_address": {"postal_code": "01001000", "address_line1": "Rua X"},
+                }
+            ]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=detail_resp):
+        with pytest.raises(RuntimeError, match="DB truncation error"):
+            svc.import_order("TT-ERR-1")
+
+    db.rollback.assert_called_once()
+

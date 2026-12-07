@@ -134,7 +134,6 @@ def get_model_metadata(model_name: str, current_user: models.Usuario = Depends(g
                     label="Status",
                     type="select",
                     options=[
-                        {"label": "Aguardando Pagamento (Unpaid)", "value": "UNPAID"},
                         {"label": "Em Espera (On Hold)", "value": "ON_HOLD"},
                         {"label": "Aguardando Envio (Awaiting Shipment)", "value": "AWAITING_SHIPMENT"},
                         {"label": "Envio Parcial (Partially Shipping)", "value": "PARTIALLY_SHIPPING"},
@@ -142,7 +141,6 @@ def get_model_metadata(model_name: str, current_user: models.Usuario = Depends(g
                         {"label": "Em Trânsito (In Transit)", "value": "IN_TRANSIT"},
                         {"label": "Entregue (Delivered)", "value": "DELIVERED"},
                         {"label": "Concluído (Completed)", "value": "COMPLETED"},
-                        {"label": "Cancelado (Cancelled)", "value": "CANCELLED"},
                     ],
                     required=False,
                     visible=True,

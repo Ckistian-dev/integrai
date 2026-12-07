@@ -18,17 +18,11 @@ export function getDefaultSortForModel(modelName, hasIdSeq = false) {
 }
 
 export function normalizeLoadedSortForModel(modelName, sort, hasIdSeq = false) {
-  const entries = normalizeSortEntries(sort);
-
   if (modelName === 'tiktok_pedidos') {
-    const filtered = entries.filter(
-      (entry) => entry.field !== 'id' && entry.field !== 'id_sequencial',
-    );
-    if (filtered.length === 0) {
-      return getDefaultSortForModel('tiktok_pedidos', hasIdSeq);
-    }
-    return filtered;
+    return getDefaultSortForModel('tiktok_pedidos', hasIdSeq);
   }
+
+  const entries = normalizeSortEntries(sort);
 
   if (entries.length === 0) {
     return getDefaultSortForModel(modelName, hasIdSeq);

@@ -1,6 +1,8 @@
 import requests
 import logging
 import json
+import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
@@ -8,7 +10,7 @@ from fastapi import HTTPException
 from app.core.db import models
 from app.core.db.models import (
     CadastroTipoPessoaEnum, CadastroTipoCadastroEnum,
-    PedidoModalidadeFreteEnum
+    PedidoModalidadeFreteEnum, EstadoEnum
 )
 
 import hmac
@@ -23,6 +25,53 @@ from app.core.error_codes import TikTokErrorCode, LogStatus
 logger = logging.getLogger(__name__)
 
 class TiktokService:
+    EXCLUDED_ORDER_STATUSES = {"UNPAID", "CANCELLED"}
+
+    _VALID_UFS = {e.value for e in EstadoEnum}
+    _UF_BY_STATE_NAME = {
+        "ACRE": "AC",
+        "ALAGOAS": "AL",
+        "AMAPA": "AP",
+        "AMAZONAS": "AM",
+        "BAHIA": "BA",
+        "CEARA": "CE",
+        "DISTRITO FEDERAL": "DF",
+        "ESPIRITO SANTO": "ES",
+        "GOIAS": "GO",
+        "MARANHAO": "MA",
+        "MATO GROSSO": "MT",
+        "MATO GROSSO DO SUL": "MS",
+        "MINAS GERAIS": "MG",
+        "PARA": "PA",
+        "PARAIBA": "PB",
+        "PARANA": "PR",
+        "PERNAMBUCO": "PE",
+        "PIAUI": "PI",
+        "RIO DE JANEIRO": "RJ",
+        "RIO GRANDE DO NORTE": "RN",
+        "RIO GRANDE DO SUL": "RS",
+        "RONDONIA": "RO",
+        "RORAIMA": "RR",
+        "SANTA CATARINA": "SC",
+        "SAO PAULO": "SP",
+        "SERGIPE": "SE",
+        "TOCANTINS": "TO",
+        "EXTERIOR": "EX",
+    }
+    _STREET_PREFIX_RE = re.compile(
+        r"^(?:rua|r\.|av\.?|avenida|travessa|tv\.?|alameda|al\.?|rodovia|rod\.?|"
+        r"estrada|est\.?|pra[çc]a|p[çc]a\.?|largo|servid[ãa]o|beco|viela|"
+        r"quadra|setor|via)\b",
+        re.IGNORECASE,
+    )
+    _SHORT_NON_STREET_RE = re.compile(
+        r"^(?:s/?n|sn|sem\s*n[uú]mero|\d+[a-zA-Z]?(?:[-/\s]\d+[a-zA-Z]?)?|"
+        r"n[º°.]?\s*\d+[a-zA-Z]?|"
+        r"(?:casa|apto\.?|apartamento|ap\.?|bloco|bl\.?|sala|sl\.?|lote|lt\.?|"
+        r"conj\.?|conjunto|fundos|loja|lj\.?|andar|torre|km)\b.*)$",
+        re.IGNORECASE,
+    )
+
     def __init__(self, db: Session, id_empresa: int):
         self.db = db
         self.id_empresa = id_empresa
@@ -377,25 +426,237 @@ class TiktokService:
             return datetime.fromtimestamp(raw_ct, tz=timezone.utc).isoformat()
         return raw_ct
 
-    @staticmethod
-    def _extract_region_field(address: dict, field_name: str) -> str | None:
+    @classmethod
+    def _normalize_uf(cls, state_val: str | None) -> str | None:
+        if state_val is None:
+            return None
+        raw = str(state_val).strip()
+        if not raw:
+            return None
+        nfkd = unicodedata.normalize("NFKD", raw)
+        ascii_upper = "".join(c for c in nfkd if not unicodedata.combining(c)).upper().strip()
+        ascii_upper = re.sub(r"\s+", " ", ascii_upper)
+        if ascii_upper.startswith("BR-") or ascii_upper.startswith("BR "):
+            candidate = ascii_upper[3:].strip()
+            if candidate in cls._VALID_UFS:
+                return candidate
+            ascii_upper = candidate
+        if ascii_upper in cls._VALID_UFS:
+            return ascii_upper
+        mapped = cls._UF_BY_STATE_NAME.get(ascii_upper)
+        if mapped and mapped in cls._VALID_UFS:
+            return mapped
+        return None
+
+    @classmethod
+    def _extract_region_field(cls, address: dict, field_name: str) -> str | None:
         if not isinstance(address, dict):
             return None
+
         direct = address.get(field_name)
         if direct:
-            return direct
-        region_info = address.get("region_info")
-        if isinstance(region_info, dict):
-            return region_info.get(field_name)
-        if isinstance(region_info, list):
-            target_levels = {"city": ("CITY", "L2"), "state": ("STATE", "PROVINCE", "L1")}.get(field_name, ())
-            for entry in region_info:
-                if not isinstance(entry, dict):
-                    continue
-                level = str(entry.get("address_level_name") or entry.get("level") or "").upper()
-                if level in target_levels and entry.get("address_name"):
-                    return entry.get("address_name")
+            if field_name == "state":
+                norm = cls._normalize_uf(direct)
+                if norm:
+                    return norm
+            else:
+                direct_str = str(direct).strip()
+                if direct_str:
+                    return direct_str
+
+        target_level_names = {
+            "state": ("STATE", "PROVINCE"),
+            "city": ("CITY", "COUNTY"),
+            "district": ("DISTRICT", "TOWN"),
+        }.get(field_name, ())
+        target_levels = {
+            "state": ("L1",),
+            "city": ("L2",),
+            "district": ("L3", "L4"),
+        }.get(field_name, ())
+
+        for container in (address.get("district_info"), address.get("region_info")):
+            if isinstance(container, dict):
+                if field_name == "state":
+                    for cand in (container.get("iso_code"), container.get("address_code"), container.get(field_name)):
+                        norm = cls._normalize_uf(cand)
+                        if norm:
+                            return norm
+                else:
+                    val = container.get(field_name)
+                    if val and str(val).strip():
+                        return str(val).strip()
+            elif isinstance(container, list):
+                for entry in container:
+                    if not isinstance(entry, dict):
+                        continue
+                    level_name = str(entry.get("address_level_name") or entry.get("level") or "").strip().upper()
+                    level_code = str(entry.get("address_level") or "").strip().upper()
+                    if level_name in target_level_names or level_code in target_levels:
+                        if field_name == "state":
+                            for cand in (entry.get("iso_code"), entry.get("address_code"), entry.get("address_name")):
+                                norm = cls._normalize_uf(cand)
+                                if norm:
+                                    return norm
+                        else:
+                            name = entry.get("address_name")
+                            if name and str(name).strip():
+                                return str(name).strip()
         return None
+
+    @staticmethod
+    def _parse_number_and_complement(part: str) -> tuple[str | None, str | None]:
+        s = str(part or "").strip()
+        if not s:
+            return None, None
+        m_sn = re.match(r"^(?:n[º°.]?\s*)?(s/?n|sn|sem\s*n[uú]mero)(?:\s*[,;\-\s]\s*(.+))?$", s, re.IGNORECASE)
+        if m_sn:
+            rem = m_sn.group(2).strip() if m_sn.group(2) else None
+            return "S/N", rem
+        m_num = re.match(r"^(?:n[º°.]?\s*)?(\d+[a-zA-Z]?)(?:\s*[,;\-\s]\s*([^º°].+))?$", s, re.IGNORECASE)
+        if m_num:
+            num = m_num.group(1).strip()
+            rem = m_num.group(2).strip() if m_num.group(2) else None
+            return num, rem
+        return None, s
+
+    @classmethod
+    def _parse_tiktok_address(cls, address: dict) -> dict:
+        if not isinstance(address, dict):
+            address = {}
+
+        cep_raw = address.get("postal_code") or address.get("zipcode") or ""
+        cep = "".join(filter(str.isdigit, str(cep_raw)))[:9]
+        estado = cls._extract_region_field(address, "state")
+        cidade = cls._extract_region_field(address, "city")
+        district = cls._extract_region_field(address, "district")
+
+        line1 = str(address.get("address_line1") or "").strip()
+        line2 = str(address.get("address_line2") or "").strip()
+        line3 = str(address.get("address_line3") or "").strip()
+        line4 = str(address.get("address_line4") or "").strip()
+        address_detail = str(address.get("address_detail") or "").strip()
+        full_address = str(address.get("full_address") or "").strip()
+
+        is_masked = line1.startswith("*")
+        line1_is_street = bool(line1 and cls._STREET_PREFIX_RE.match(line1))
+        line2_is_street = bool(line2 and cls._STREET_PREFIX_RE.match(line2))
+        line1_matches_district = bool(district and line1 and line1.lower() == district.lower())
+
+        is_br_layout = False
+        if not is_masked and line1 and line2:
+            if line3 or line4 or line1_matches_district or line2_is_street:
+                is_br_layout = True
+            elif (
+                not line1_is_street
+                and len(line2) > len(line1)
+                and not cls._SHORT_NON_STREET_RE.match(line2)
+            ):
+                is_br_layout = True
+
+        logradouro = None
+        numero = None
+        complemento_parts = []
+        bairro = district
+
+        if is_br_layout:
+            bairro = district or line1
+            if "," in line2:
+                parts = [p.strip() for p in line2.split(",") if p.strip()]
+                if parts:
+                    logradouro = parts[0]
+                    for part in parts[1:]:
+                        if numero is None:
+                            parsed_num, rem = cls._parse_number_and_complement(part)
+                            if parsed_num is not None:
+                                numero = parsed_num
+                                if rem:
+                                    complemento_parts.append(rem)
+                                continue
+                        complemento_parts.append(part)
+            else:
+                m_trailing = re.match(
+                    r"^(.+?)\s+(?:n[º°.]?\s*)?(\d+[a-zA-Z]?|s/?n)$",
+                    line2,
+                    re.IGNORECASE,
+                )
+                if m_trailing:
+                    prefix_words = m_trailing.group(1).strip().split()
+                    last_word = prefix_words[-1].lower() if prefix_words else ""
+                    if len(prefix_words) >= 2 and last_word not in (
+                        "rua", "avenida", "av", "quadra", "setor", "via", "lote", "bloco", "km"
+                    ):
+                        logradouro = m_trailing.group(1).strip()
+                        raw_t = m_trailing.group(2).strip()
+                        numero = "S/N" if raw_t.upper() in ("SN", "S/N") else raw_t
+                    else:
+                        logradouro = line2
+                else:
+                    logradouro = line2
+
+            extra_sources = [line3, line4]
+            if address_detail and address_detail not in (line1, line2, line3, line4, full_address):
+                extra_sources.append(address_detail)
+
+            for extra in extra_sources:
+                if not extra:
+                    continue
+                extra_parts = [p.strip() for p in extra.split(",") if p.strip()] if "," in extra else [extra]
+                for ep in extra_parts:
+                    if numero is None:
+                        parsed_num, rem = cls._parse_number_and_complement(ep)
+                        if parsed_num is not None:
+                            numero = parsed_num
+                            if rem:
+                                complemento_parts.append(rem)
+                            continue
+                    if ep not in complemento_parts:
+                        complemento_parts.append(ep)
+        else:
+            logradouro = line1 or full_address or None
+            if line2:
+                if len(line2) > 20:
+                    parsed_num, rem = cls._parse_number_and_complement(line2)
+                    if parsed_num is not None:
+                        numero = parsed_num
+                        if rem:
+                            complemento_parts.append(rem)
+                    else:
+                        numero = line2[:20]
+                        rem = line2[20:].strip()
+                        if rem:
+                            complemento_parts.append(rem)
+                else:
+                    numero = line2
+            for extra in (line3, line4):
+                if extra and extra not in complemento_parts:
+                    complemento_parts.append(extra)
+
+        if not numero or not str(numero).strip():
+            numero = "S/N"
+        elif len(str(numero).strip()) > 20:
+            s_num = str(numero).strip()
+            parsed_num, rem = cls._parse_number_and_complement(s_num)
+            if parsed_num is not None and len(parsed_num) <= 20:
+                numero = parsed_num
+                if rem and rem not in complemento_parts:
+                    complemento_parts.insert(0, rem)
+            else:
+                numero = s_num[:20]
+                rem = s_num[20:].strip()
+                if rem and rem not in complemento_parts:
+                    complemento_parts.insert(0, rem)
+
+        complemento_raw = ", ".join(complemento_parts) if complemento_parts else None
+        return {
+            "cep": cep,
+            "estado": estado,
+            "cidade": str(cidade).strip()[:100] if cidade and str(cidade).strip() else None,
+            "bairro": str(bairro).strip()[:100] if bairro and str(bairro).strip() else None,
+            "logradouro": str(logradouro).strip()[:255] if logradouro and str(logradouro).strip() else None,
+            "numero": (str(numero).strip() or "S/N")[:20],
+            "complemento": str(complemento_raw).strip()[:100] if complemento_raw and str(complemento_raw).strip() else None,
+        }
 
     @staticmethod
     def _is_date_only_string(val) -> bool:
@@ -674,7 +935,8 @@ class TiktokService:
         has_local_filter = bool(active_filters) or bool(search_term and str(search_term).strip())
         needs_local_sort = sort_by not in (None, "", "id", "create_time", "update_time")
 
-        raw_orders = []
+        kept_raw_orders = []
+        dropped_excluded_count = 0
         next_page_token = None
         api_total_count = None
 
@@ -702,15 +964,20 @@ class TiktokService:
                 page_orders = []
                 next_page_token = None
 
-            raw_orders.extend(page_orders)
+            for raw_order in page_orders:
+                raw_status = str(raw_order.get("status") or raw_order.get("order_status") or "").strip().upper()
+                if raw_status in self.EXCLUDED_ORDER_STATUSES:
+                    dropped_excluded_count += 1
+                    continue
+                kept_raw_orders.append(raw_order)
 
             if not next_page_token:
                 break
-            if not has_local_filter and not needs_local_sort and len(raw_orders) >= offset + limit:
+            if not has_local_filter and not needs_local_sort and len(kept_raw_orders) >= offset + limit:
                 break
 
         orders = []
-        for raw_order in raw_orders:
+        for raw_order in kept_raw_orders:
             order_id = str(raw_order.get("id") or raw_order.get("order_id") or "")
             order_status = raw_order.get("status") or raw_order.get("order_status") or ""
             payment = raw_order.get("payment") or raw_order.get("payment_info") or {}
@@ -806,7 +1073,13 @@ class TiktokService:
         orders = self._sort_orders(orders, sort_by=sort_by, sort_order=sort_order)
 
         total_count = len(orders)
-        if not has_local_filter and not needs_local_sort and next_page_token and api_total_count is not None:
+        if (
+            not has_local_filter
+            and not needs_local_sort
+            and dropped_excluded_count == 0
+            and next_page_token
+            and api_total_count is not None
+        ):
             total_count = max(total_count, int(api_total_count))
 
         orders = orders[offset : offset + limit]
@@ -819,7 +1092,6 @@ class TiktokService:
                 "value": "order_status",
                 "type": "multiselect",
                 "options": [
-                    {"label": "Unpaid", "value": "UNPAID"},
                     {"label": "On Hold", "value": "ON_HOLD"},
                     {"label": "Awaiting Shipment", "value": "AWAITING_SHIPMENT"},
                     {"label": "Partially Shipping", "value": "PARTIALLY_SHIPPING"},
@@ -827,7 +1099,6 @@ class TiktokService:
                     {"label": "In Transit", "value": "IN_TRANSIT"},
                     {"label": "Delivered", "value": "DELIVERED"},
                     {"label": "Completed", "value": "COMPLETED"},
-                    {"label": "Cancelled", "value": "CANCELLED"},
                 ],
             },
             {
@@ -926,8 +1197,8 @@ class TiktokService:
             shipping_amount = float(payment.get("shipping_fee") or 0)
             total_order = float(payment.get("total_amount") or total_calculado)
             address = order_data.get("recipient_address") or {}
+            parsed_address = self._parse_tiktok_address(address)
             tiktok_status = order_data.get("status") or order_data.get("order_status")
-            cep_raw = address.get("postal_code") or address.get("zipcode") or ""
             packages = order_data.get("packages") or []
             package_id = str(packages[0].get("id")) if packages and isinstance(packages[0], dict) and packages[0].get("id") else None
 
@@ -943,11 +1214,13 @@ class TiktokService:
                 valor_frete=shipping_amount,
                 modalidade_frete=PedidoModalidadeFreteEnum.cif,
                 volumes_quantidade=1,
-                endereco_cep=str(cep_raw)[:9],
-                endereco_logradouro=address.get("address_line1") or address.get("full_address"),
-                endereco_numero=address.get("address_line2") or "S/N",
-                endereco_cidade=self._extract_region_field(address, "city"),
-                endereco_estado=self._extract_region_field(address, "state"),
+                endereco_cep=parsed_address["cep"],
+                endereco_logradouro=parsed_address["logradouro"],
+                endereco_numero=parsed_address["numero"],
+                endereco_complemento=parsed_address["complemento"],
+                endereco_bairro=parsed_address["bairro"],
+                endereco_cidade=parsed_address["cidade"],
+                endereco_estado=parsed_address["estado"],
                 itens=itens_erp,
                 tiktok_order_id=str(order_id),
                 tiktok_package_id=package_id,
@@ -979,6 +1252,10 @@ class TiktokService:
         except HTTPException:
             raise
         except Exception as e:
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
             log_error(
                 "Integracoes",
                 "Tiktok",
@@ -1189,7 +1466,7 @@ class TiktokService:
         nome_raw = address.get("name") or "CLIENTE TIKTOK"
         nome_razao = str(nome_raw).strip().upper() or "CLIENTE TIKTOK"
         cpf_cnpj = str(order_data.get("cpf") or address.get("cpf") or "00000000000")
-        cep_raw = address.get("postal_code") or address.get("zipcode") or ""
+        parsed_address = self._parse_tiktok_address(address)
 
         novo_cliente = models.Cadastro(
             id_empresa=self.id_empresa,
@@ -1199,11 +1476,13 @@ class TiktokService:
             tipo_pessoa=CadastroTipoPessoaEnum.fisica,
             email=email,
             telefone="".join(filter(str.isdigit, str(phone or "")))[:20],
-            cep="".join(filter(str.isdigit, str(cep_raw)))[:9],
-            estado=self._extract_region_field(address, "state"),
-            cidade=self._extract_region_field(address, "city"),
-            logradouro=address.get("address_line1") or address.get("full_address"),
-            numero=address.get("address_line2") or "S/N",
+            cep=parsed_address["cep"],
+            estado=parsed_address["estado"],
+            cidade=parsed_address["cidade"],
+            bairro=parsed_address["bairro"],
+            logradouro=parsed_address["logradouro"],
+            numero=parsed_address["numero"],
+            complemento=parsed_address["complemento"],
             situacao=True,
         )
         self.db.add(novo_cliente)

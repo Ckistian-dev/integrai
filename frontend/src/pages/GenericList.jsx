@@ -2861,53 +2861,6 @@ const GenericList = () => {
     handleSavePreferences({ ...userPreferences, sort: newSort });
   };
 
-  const tiktokSortList = isTiktokView ? getSortArray(userPreferences.sort, false) : [];
-  const isTiktokDefaultSort =
-    tiktokSortList.length === 1 &&
-    tiktokSortList[0].field === 'create_time' &&
-    tiktokSortList[0].direction === 'desc';
-
-  const hasActiveTiktokQuickFilters = isTiktokView && (
-    (userPreferences.filters && userPreferences.filters.length > 0) ||
-    Object.values(quickFilterValues || {}).some((val) => {
-      if (!val) return false;
-      if (typeof val === 'object') {
-        return Boolean(
-          (val.term && String(val.term).trim()) ||
-          (val.value && String(val.value).trim()) ||
-          (val.start && String(val.start).trim()) ||
-          (val.end && String(val.end).trim())
-        );
-      }
-      return String(val).trim() !== '';
-    })
-  );
-
-  const handleResetTiktokToRecent = () => {
-    const clearedQuickValues = {};
-    Object.entries(quickFilterValues || {}).forEach(([k, v]) => {
-      if (v && typeof v === 'object') {
-        clearedQuickValues[k] = {
-          ...v,
-          ...('term' in v ? { term: '' } : {}),
-          ...('value' in v ? { value: '' } : {}),
-          ...('start' in v ? { start: '' } : {}),
-          ...('end' in v ? { end: '' } : {})
-        };
-      } else {
-        clearedQuickValues[k] = '';
-      }
-    });
-    setQuickFilterValues(clearedQuickValues);
-    setPage(1);
-    handleSavePreferences({
-      ...userPreferences,
-      filters: [],
-      quickFilterValues: clearedQuickValues,
-      sort: getDefaultSortForModel('tiktok_pedidos', false)
-    });
-  };
-
   const removeColumn = (colName) => {
     const baseCols = (Array.isArray(userPreferences.visibleColumns) && (userPreferences.visibleColumns.length > 0 || userPreferences.isExplicitlyCleared))
       ? [...userPreferences.visibleColumns]
@@ -3654,20 +3607,6 @@ const GenericList = () => {
               >
                 <RefreshCw size={16} className={`mr-2 ${isFetchingData ? 'animate-spin' : ''}`} />
                 Sincronizar
-              </button>
-            )}
-
-            {/* BOTÃO MAIS RECENTES TIKTOK */}
-            {isTiktokView && (!isTiktokDefaultSort || hasActiveTiktokQuickFilters) && (
-              <button
-                type="button"
-                onClick={handleResetTiktokToRecent}
-                disabled={isFetchingData}
-                className="flex items-center px-3 py-2 bg-white border border-gray-300 text-gray-700 rounded-md shadow-sm hover:bg-gray-50 text-sm font-medium disabled:opacity-70"
-                title="Restaurar ordenação padrão pelos pedidos mais recentes (Data Criação DESC)"
-              >
-                <RotateCcw size={15} className="mr-1.5" />
-                Mais recentes
               </button>
             )}
 
