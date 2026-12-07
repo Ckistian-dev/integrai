@@ -14,6 +14,7 @@ from app.core.db.models import (
 import hmac
 import hashlib
 import time
+import base64
 from urllib.parse import urlencode
 
 from app.core.logger import log_info, log_error, log_warning
@@ -103,6 +104,26 @@ class TiktokService:
             self.config.refresh_token_expires_at = refresh_exp
 
         self.db.commit()
+
+    def disconnect(self) -> bool:
+        """Desconecta e limpa os tokens e dados da loja do TikTok Shop."""
+        self.config.access_token = None
+        self.config.refresh_token = None
+        self.config.shop_id = None
+        self.config.shop_cipher = None
+        self.config.seller_name = None
+        self.config.access_token_expires_at = None
+        self.config.refresh_token_expires_at = None
+        self.db.commit()
+        log_info(
+            "Integracoes",
+            "Tiktok",
+            "disconnect",
+            LogStatus.SUCCESS,
+            "Conexão TikTok Shop desconectada",
+            context={"id_empresa": self.id_empresa},
+        )
+        return True
 
     def authenticate(self, code: str) -> dict:
         """Troca o 'code' pelo 'access_token' e busca as lojas autorizadas."""
@@ -376,20 +397,318 @@ class TiktokService:
                     return entry.get("address_name")
         return None
 
-    def list_orders(self, limit: int = 10, offset: int = 0, filters=None) -> dict:
+    @staticmethod
+    def _is_date_only_string(val) -> bool:
+        if not isinstance(val, str):
+            return False
+        s = val.strip()
+        return len(s) == 10 and s[4] == "-" and s[7] == "-" and s[:4].isdigit() and s[5:7].isdigit() and s[8:10].isdigit()
+
+    @staticmethod
+    def _parse_filter_datetime(val) -> datetime | None:
+        if val is None or isinstance(val, bool):
+            return None
+        if isinstance(val, datetime):
+            return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+        if isinstance(val, (int, float)):
+            try:
+                return datetime.fromtimestamp(val, tz=timezone.utc)
+            except (TypeError, ValueError, OSError):
+                return None
+        if isinstance(val, str):
+            s = val.strip()
+            if not s:
+                return None
+            iso_candidate = f"{s[:-1]}+00:00" if s.endswith("Z") else s
+            try:
+                dt = datetime.fromisoformat(iso_candidate)
+                return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d/%m/%Y"):
+                try:
+                    dt = datetime.strptime(s, fmt)
+                    return dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+            try:
+                return datetime.fromtimestamp(float(s), tz=timezone.utc)
+            except (TypeError, ValueError, OSError):
+                return None
+        return None
+
+    @staticmethod
+    def _normalize_bool_filter(val) -> bool | None:
+        if isinstance(val, bool):
+            return val
+        if val is None:
+            return None
+        s = str(val).strip().lower()
+        if s in ("true", "sim", "1", "yes", "s"):
+            return True
+        if s in ("false", "não", "nao", "0", "no", "n"):
+            return False
+        return None
+
+    @classmethod
+    def _matches_single_filter(cls, order: dict, filtro: dict) -> bool:
+        field = filtro.get("field")
+        if not field:
+            return True
+        operator = str(filtro.get("operator") or "equals").strip().lower()
+        value = filtro.get("value")
+
+        if value is None or (isinstance(value, str) and value.strip() == ""):
+            return True
+
+        if isinstance(value, str) and "," in value and (
+            operator in ("equals", "eq", "neq", "in") or field == "ja_importado"
+        ):
+            parts = [p.strip() for p in value.split(",") if p.strip()]
+            if not parts:
+                return True
+            value = parts
+
+        order_raw = order.get(field)
+
+        if field == "ja_importado" or isinstance(order_raw, bool):
+            order_bool = bool(order_raw)
+            if isinstance(value, list):
+                bool_vals = [b for b in (cls._normalize_bool_filter(v) for v in value) if b is not None]
+                if not bool_vals:
+                    return True
+                return (order_bool not in bool_vals) if operator == "neq" else (order_bool in bool_vals)
+            target_bool = cls._normalize_bool_filter(value)
+            if target_bool is None:
+                return True
+            return (order_bool != target_bool) if operator == "neq" else (order_bool == target_bool)
+
+        if field in ("create_time", "update_time") and not isinstance(value, list):
+            item_dt = cls._parse_filter_datetime(order_raw)
+            target_dt = cls._parse_filter_datetime(value)
+            if target_dt is None:
+                return True
+            if item_dt is None:
+                return False
+            if operator == "lte":
+                if cls._is_date_only_string(value):
+                    target_dt = target_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+                return item_dt <= target_dt
+            if operator == "gte":
+                return item_dt >= target_dt
+            if operator == "gt":
+                return item_dt > target_dt
+            if operator == "lt":
+                return item_dt < target_dt
+            if operator == "equals":
+                if cls._is_date_only_string(value):
+                    return item_dt.date() == target_dt.date()
+                return item_dt == target_dt
+            if operator == "neq":
+                if cls._is_date_only_string(value):
+                    return item_dt.date() != target_dt.date()
+                return item_dt != target_dt
+
+        if operator in ("gte", "lte", "gt", "lt") and not isinstance(value, list):
+            try:
+                item_num = float(order_raw)
+                target_num = float(value)
+                if operator == "gte":
+                    return item_num >= target_num
+                if operator == "lte":
+                    return item_num <= target_num
+                if operator == "gt":
+                    return item_num > target_num
+                return item_num < target_num
+            except (TypeError, ValueError):
+                return False
+
+        if isinstance(value, list):
+            val_list = [str(v).strip().lower() for v in value if v is not None and str(v).strip() != ""]
+            if not val_list:
+                return True
+            item_val = str(order_raw or "").lower()
+            if operator == "contains":
+                return any(v in item_val for v in val_list)
+            if operator == "neq":
+                return item_val not in val_list
+            return item_val in val_list
+
+        filter_val = str(value).strip().lower()
+        if not filter_val:
+            return True
+        item_val = str(order_raw or "").lower()
+        if operator == "contains":
+            return filter_val in item_val
+        if operator == "starts_with":
+            return item_val.startswith(filter_val)
+        if operator == "ends_with":
+            return item_val.endswith(filter_val)
+        if operator == "neq":
+            return item_val != filter_val
+        return item_val == filter_val
+
+    @staticmethod
+    def _matches_search_term(order: dict, search_term: str | None) -> bool:
+        if not search_term or not str(search_term).strip():
+            return True
+        term = str(search_term).strip().lower()
+        recipient = order.get("recipient_address")
+        recipient_dict = recipient if isinstance(recipient, dict) else {}
+        candidates = (
+            order.get("order_id"),
+            order.get("id"),
+            order.get("buyer_email"),
+            order.get("order_status"),
+            order.get("payment_method"),
+            order.get("buyer_name"),
+            order.get("package_id"),
+            recipient_dict.get("name"),
+            recipient_dict.get("first_name"),
+            recipient_dict.get("last_name"),
+        )
+        return any(term in str(val).lower() for val in candidates if val)
+
+    @classmethod
+    def _sort_orders(
+        cls,
+        orders: list[dict],
+        sort_by: str | None = "create_time",
+        sort_order: str | None = "desc",
+    ) -> list[dict]:
+        effective_field = "create_time" if sort_by in (None, "", "id", "create_time") else sort_by
+        reverse = str(sort_order or "desc").strip().lower() != "asc"
+
+        def _sort_key(order: dict):
+            val = order.get(effective_field)
+            if effective_field in ("create_time", "update_time"):
+                dt = cls._parse_filter_datetime(val)
+                return dt.timestamp() if dt is not None else 0.0
+            if effective_field in ("payment_amount", "total_amount"):
+                try:
+                    return float(val or 0.0)
+                except (TypeError, ValueError):
+                    return 0.0
+            if effective_field == "ja_importado":
+                return 1 if val else 0
+            return str(val or "").lower()
+
+        return sorted(orders, key=_sort_key, reverse=reverse)
+
+    @classmethod
+    def _build_search_body(cls, active_filters) -> dict:
+        if not isinstance(active_filters, list):
+            return {}
+        search_body = {}
+        status_candidates = []
+        for filtro in active_filters:
+            if not isinstance(filtro, dict):
+                continue
+            field = filtro.get("field")
+            op = str(filtro.get("operator") or "equals").strip().lower()
+            val = filtro.get("value")
+
+            if field == "order_status" and op in ("equals", "eq"):
+                if isinstance(val, str) and val.strip():
+                    parts = [p.strip().upper() for p in val.split(",") if p.strip()]
+                    if len(parts) == 1:
+                        status_candidates.append(parts[0])
+                    elif len(parts) > 1:
+                        status_candidates.append("__MULTIPLE__")
+                elif isinstance(val, list):
+                    parts = [str(p).strip().upper() for p in val if p is not None and str(p).strip()]
+                    if len(parts) == 1:
+                        status_candidates.append(parts[0])
+                    elif len(parts) > 1:
+                        status_candidates.append("__MULTIPLE__")
+            elif field == "create_time" and not isinstance(val, list):
+                dt = cls._parse_filter_datetime(val)
+                if dt is None:
+                    continue
+                if op in ("gte", "gt"):
+                    search_body["create_time_ge"] = int(dt.timestamp()) + (1 if op == "gt" else 0)
+                elif op in ("lte", "lt"):
+                    if op == "lte" and cls._is_date_only_string(val):
+                        dt = dt.replace(hour=23, minute=59, second=59)
+                    search_body["create_time_lt"] = int(dt.timestamp()) + (1 if op == "lte" else 0)
+
+        if len(status_candidates) == 1 and status_candidates[0] != "__MULTIPLE__":
+            search_body["order_status"] = status_candidates[0]
+        return search_body
+
+    def list_orders(
+        self,
+        limit: int = 10,
+        offset: int = 0,
+        filters=None,
+        sort_by: str = "create_time",
+        sort_order: str = "desc",
+        search_term: str = None,
+    ) -> dict:
         """
         Lista pedidos do Tiktok Shop via Open API v202309+.
         """
-        logger.info(f"Listando pedidos Tiktok Shop para empresa {self.id_empresa} (limit={limit}, offset={offset})")
-
-        data = self._make_request(
-            "POST",
-            "/order/202309/orders/search",
-            params={"page_size": 50},
-            body={},
+        logger.info(
+            f"Listando pedidos Tiktok Shop para empresa {self.id_empresa} "
+            f"(limit={limit}, offset={offset}, sort_by={sort_by}, sort_order={sort_order})"
         )
 
-        raw_orders = data.get("orders", []) if isinstance(data, dict) else []
+        active_filters = []
+        if filters is not None:
+            if isinstance(filters, str):
+                try:
+                    active_filters = json.loads(filters)
+                except Exception:
+                    active_filters = []
+            else:
+                active_filters = filters
+        elif self.config.filtros_padrao:
+            active_filters = self.config.filtros_padrao
+
+        sort_field = "update_time" if sort_by == "update_time" else "create_time"
+        api_sort_order = "ASC" if str(sort_order or "desc").strip().lower() == "asc" else "DESC"
+        search_body = self._build_search_body(active_filters)
+
+        max_pages = 5
+        page_size = 100
+        has_local_filter = bool(active_filters) or bool(search_term and str(search_term).strip())
+        needs_local_sort = sort_by not in (None, "", "id", "create_time", "update_time")
+
+        raw_orders = []
+        next_page_token = None
+        api_total_count = None
+
+        for _ in range(max_pages):
+            req_params = {
+                "page_size": page_size,
+                "sort_field": sort_field,
+                "sort_order": api_sort_order,
+            }
+            if next_page_token:
+                req_params["page_token"] = next_page_token
+
+            data = self._make_request(
+                "POST",
+                "/order/202309/orders/search",
+                params=req_params,
+                body=search_body,
+            )
+            if isinstance(data, dict):
+                page_orders = data.get("orders") or []
+                next_page_token = data.get("next_page_token")
+                if data.get("total_count") is not None:
+                    api_total_count = data.get("total_count")
+            else:
+                page_orders = []
+                next_page_token = None
+
+            raw_orders.extend(page_orders)
+
+            if not next_page_token:
+                break
+            if not has_local_filter and not needs_local_sort and len(raw_orders) >= offset + limit:
+                break
+
         orders = []
         for raw_order in raw_orders:
             order_id = str(raw_order.get("id") or raw_order.get("order_id") or "")
@@ -397,6 +716,12 @@ class TiktokService:
             payment = raw_order.get("payment") or raw_order.get("payment_info") or {}
             total_amount = float(payment.get("total_amount") or 0)
             create_time = self._normalize_create_time(raw_order.get("create_time"))
+            packages = raw_order.get("packages") or []
+            package_id = (
+                packages[0].get("id")
+                if isinstance(packages, list) and packages and isinstance(packages[0], dict)
+                else None
+            )
 
             normalized = dict(raw_order)
             normalized.update({
@@ -408,6 +733,7 @@ class TiktokService:
                 "total_amount": total_amount,
                 "buyer_email": raw_order.get("buyer_email"),
                 "payment_method": raw_order.get("payment_method_name") or raw_order.get("payment_method"),
+                "package_id": package_id,
             })
             orders.append(normalized)
 
@@ -442,18 +768,6 @@ class TiktokService:
             order["ja_importado"] = tid in imported_set
 
         # --- FILTRAGEM LOCAL (Semelhante ao Magento) ---
-        active_filters = []
-        if filters is not None:
-            if isinstance(filters, str):
-                try:
-                    active_filters = json.loads(filters)
-                except:
-                    active_filters = []
-            else:
-                active_filters = filters
-        elif self.config.filtros_padrao:
-            active_filters = self.config.filtros_padrao
-
         if active_filters:
             filtered_orders = []
             for order in orders:
@@ -464,7 +778,6 @@ class TiktokService:
                         filtered_orders.append(order)
                         continue
                     order_text = json.dumps(order, default=str, ensure_ascii=False).lower()
-                    # Lógica OU: se QUALQUER termo estiver no texto do pedido, inclui
                     if any(term in order_text for term in terms):
                         filtered_orders.append(order)
                     continue
@@ -477,56 +790,28 @@ class TiktokService:
                         order_text = json.dumps(order, default=str, ensure_ascii=False).lower()
                         if term and term not in order_text:
                             match = False
-                        continue
-
-                    field = filtro.get('field')
-                    operator = filtro.get('operator', 'equals')
-                    value = filtro.get('value', '')
-                    
-                    item_val = str(order.get(field) or "").lower()
-
-                    if isinstance(value, list):
-                        val_list = [str(v).lower() for v in value if str(v).strip()]
-                        if not val_list:
-                            continue
-                        if operator == "contains":
-                            if not any(v in item_val for v in val_list):
-                                match = False
-                        elif operator == "neq":
-                            if item_val in val_list:
-                                match = False
-                        else:  # equals ou padrao
-                            if item_val not in val_list:
-                                match = False
-                    else:
-                        filter_val = str(value).lower()
-                        if not filter_val:
-                            continue
-                        if operator == "contains":
-                            if filter_val not in item_val: match = False
-                        elif operator == "equals":
-                            if item_val != filter_val: match = False
-                        elif operator == "starts_with":
-                            if not item_val.startswith(filter_val): match = False
-                        elif operator == "ends_with":
-                            if not item_val.endswith(filter_val): match = False
-                        elif operator == "neq":
-                            if item_val == filter_val: match = False
-                    
+                    elif isinstance(filtro, dict):
+                        if not self._matches_single_filter(order, filtro):
+                            match = False
                     if not match:
                         break
-                
+
                 if match:
                     filtered_orders.append(order)
             orders = filtered_orders
 
+        if search_term and str(search_term).strip():
+            orders = [o for o in orders if self._matches_search_term(o, search_term)]
+
+        orders = self._sort_orders(orders, sort_by=sort_by, sort_order=sort_order)
+
         total_count = len(orders)
+        if not has_local_filter and not needs_local_sort and next_page_token and api_total_count is not None:
+            total_count = max(total_count, int(api_total_count))
+
         orders = orders[offset : offset + limit]
 
-        formatted_items = []
-        for order in orders:
-            item_data = order.copy()
-            formatted_items.append(item_data)
+        formatted_items = [order.copy() for order in orders]
 
         dynamic_filters = [
             {
@@ -535,7 +820,9 @@ class TiktokService:
                 "type": "multiselect",
                 "options": [
                     {"label": "Unpaid", "value": "UNPAID"},
+                    {"label": "On Hold", "value": "ON_HOLD"},
                     {"label": "Awaiting Shipment", "value": "AWAITING_SHIPMENT"},
+                    {"label": "Partially Shipping", "value": "PARTIALLY_SHIPPING"},
                     {"label": "Awaiting Collection", "value": "AWAITING_COLLECTION"},
                     {"label": "In Transit", "value": "IN_TRANSIT"},
                     {"label": "Delivered", "value": "DELIVERED"},
@@ -641,6 +928,8 @@ class TiktokService:
             address = order_data.get("recipient_address") or {}
             tiktok_status = order_data.get("status") or order_data.get("order_status")
             cep_raw = address.get("postal_code") or address.get("zipcode") or ""
+            packages = order_data.get("packages") or []
+            package_id = str(packages[0].get("id")) if packages and isinstance(packages[0], dict) and packages[0].get("id") else None
 
             novo_pedido = models.Pedido(
                 id_empresa=self.id_empresa,
@@ -653,6 +942,7 @@ class TiktokService:
                 total=total_order,
                 valor_frete=shipping_amount,
                 modalidade_frete=PedidoModalidadeFreteEnum.cif,
+                volumes_quantidade=1,
                 endereco_cep=str(cep_raw)[:9],
                 endereco_logradouro=address.get("address_line1") or address.get("full_address"),
                 endereco_numero=address.get("address_line2") or "S/N",
@@ -660,6 +950,7 @@ class TiktokService:
                 endereco_estado=self._extract_region_field(address, "state"),
                 itens=itens_erp,
                 tiktok_order_id=str(order_id),
+                tiktok_package_id=package_id,
                 tiktok_order_status=tiktok_status,
                 tiktok_historico=[
                     {
@@ -698,6 +989,186 @@ class TiktokService:
                 context={"id_empresa": self.id_empresa, "order_id": str(order_id)},
             )
             raise
+
+    def _resolve_package_ids(
+        self, order_id: str, pedido=None, package_id: str | None = None
+    ) -> list[str]:
+        """Resolve os package_ids de um pedido TikTok Shop, consultando a API se necessário."""
+        if package_id:
+            return [str(package_id)]
+        existing_pkg = getattr(pedido, "tiktok_package_id", None) if pedido is not None else None
+        if existing_pkg:
+            return [str(existing_pkg)]
+
+        data = self._make_request("GET", "/order/202309/orders", params={"ids": str(order_id)})
+        orders = data.get("orders", []) if isinstance(data, dict) else []
+        if not orders:
+            return []
+
+        order = orders[0] if isinstance(orders[0], dict) else {}
+        package_ids = [
+            str(p["id"])
+            for p in (order.get("packages") or [])
+            if isinstance(p, dict) and p.get("id")
+        ]
+        if package_ids and pedido is not None:
+            pedido.tiktok_package_id = package_ids[0]
+            self.db.commit()
+        return package_ids
+
+    def upload_xml(
+        self,
+        order_id: str,
+        xml_content: str,
+        chave_acesso: str | None = None,
+        numero_nf: str | None = None,
+        package_id: str | None = None,
+    ) -> dict:
+        """Transmite o XML da NF-e autorizada para o TikTok Shop via POST /fulfillment/202502/invoice/upload."""
+        logger.info(f"Iniciando transmissão de XML da NF-e para o pedido TikTok {order_id}")
+
+        if isinstance(xml_content, (bytes, bytearray)):
+            xml_str = bytes(xml_content).decode("utf-8", errors="ignore").strip()
+        else:
+            xml_str = str(xml_content or "").strip()
+
+        if not xml_str:
+            return {"status": "error", "message": "Conteúdo XML da NF-e está vazio."}
+
+        if not xml_str.startswith("<?xml"):
+            xml_str = '<?xml version="1.0" encoding="UTF-8"?>' + xml_str
+
+        xml_bytes = xml_str.encode("utf-8")
+        if len(xml_bytes) > 1_048_576:
+            return {
+                "status": "error",
+                "message": "XML da NF-e excede o limite máximo de 1 MB (1.048.576 bytes) do TikTok Shop.",
+            }
+
+        b64_xml = base64.b64encode(xml_bytes).decode("ascii")
+
+        pedido = self.db.query(models.Pedido).filter(
+            models.Pedido.tiktok_order_id == str(order_id),
+            models.Pedido.id_empresa == self.id_empresa,
+        ).first()
+
+        try:
+            package_ids = self._resolve_package_ids(
+                str(order_id), pedido=pedido, package_id=package_id
+            )
+            if not package_ids:
+                return {
+                    "status": "error",
+                    "message": "Package ID do TikTok Shop não encontrado para este pedido.",
+                }
+
+            body = {
+                "invoices": [
+                    {
+                        "package_id": pid,
+                        "order_ids": [str(order_id)],
+                        "file_type": "XML",
+                        "file": b64_xml,
+                    }
+                    for pid in package_ids
+                ]
+            }
+
+            res = self._make_request("POST", "/fulfillment/202502/invoice/upload", body=body)
+            res_dict = res if isinstance(res, dict) else {}
+            data = res_dict.get("data") if isinstance(res_dict.get("data"), dict) else {}
+            errors = res_dict.get("errors") or data.get("errors") or []
+            if not isinstance(errors, list):
+                errors = [errors]
+
+            is_idempotent = bool(errors) and all(
+                isinstance(err, dict) and str(err.get("code")) == "10007014"
+                for err in errors
+            )
+
+            if not errors or is_idempotent:
+                if pedido is not None:
+                    pedido.tiktok_xml_enviado = True
+                    historico = list(getattr(pedido, "tiktok_historico", None) or [])
+                    historico.append({
+                        "evento": "ENVIO_XML",
+                        "status": "ALREADY_SENT" if is_idempotent else "SUCCESS",
+                        "package_ids": package_ids,
+                        "chave_acesso": chave_acesso,
+                        "numero_nf": numero_nf,
+                        "data": datetime.now(timezone.utc).isoformat(),
+                    })
+                    pedido.tiktok_historico = historico
+                    self.db.commit()
+
+                msg = (
+                    "XML já constava enviado no TikTok Shop."
+                    if is_idempotent
+                    else "XML da NF-e transmitido com sucesso para o TikTok Shop!"
+                )
+                log_info(
+                    "Integracoes",
+                    "Tiktok",
+                    "upload_xml",
+                    LogStatus.SUCCESS,
+                    msg,
+                    context={
+                        "id_empresa": self.id_empresa,
+                        "order_id": str(order_id),
+                        "package_ids": package_ids,
+                    },
+                )
+                return {"status": "success", "message": msg, "response": res_dict}
+
+            err_parts = []
+            for err in errors:
+                if isinstance(err, dict):
+                    code = err.get("code")
+                    detail_msg = err.get("message") or str(err)
+                    err_parts.append(f"{code}: {detail_msg}" if code is not None else detail_msg)
+                else:
+                    err_parts.append(str(err))
+            err_msg = "; ".join(err_parts) or "Erro ao enviar XML da NF-e para o TikTok Shop."
+
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "upload_xml",
+                TikTokErrorCode.API_ERROR,
+                f"Erro ao transmitir XML para TikTok Shop (Pedido {order_id}): {err_msg}",
+                context={
+                    "id_empresa": self.id_empresa,
+                    "order_id": str(order_id),
+                    "errors": errors,
+                },
+            )
+            return {"status": "error", "message": err_msg, "details": res_dict}
+
+        except HTTPException as he:
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "upload_xml",
+                TikTokErrorCode.API_ERROR,
+                f"Erro HTTP ao transmitir XML para TikTok Shop ({order_id}): {he.detail}",
+                exc=he,
+                context={"id_empresa": self.id_empresa, "order_id": str(order_id)},
+            )
+            return {"status": "error", "message": str(he.detail)}
+        except Exception as e:
+            log_error(
+                "Integracoes",
+                "Tiktok",
+                "upload_xml",
+                TikTokErrorCode.API_ERROR,
+                f"Exceção ao transmitir XML para TikTok Shop ({order_id}): {str(e)}",
+                exc=e,
+                context={"id_empresa": self.id_empresa, "order_id": str(order_id)},
+            )
+            return {
+                "status": "error",
+                "message": f"Falha ao enviar XML para o TikTok Shop: {str(e)}",
+            }
 
     def _find_or_create_customer(self, order_data: dict) -> models.Cadastro:
         address = order_data.get("recipient_address") or {}
@@ -793,37 +1264,91 @@ class TiktokService:
         notification_id = payload.get("tts_notification_id")
         event_type = payload.get("type")
         data = payload.get("data") or {}
-        order_id = str(data.get("order_id") or "")
+        if not isinstance(data, dict):
+            data = {}
 
-        if order_id:
-            pedido = db.query(models.Pedido).filter(
-                models.Pedido.tiktok_order_id == order_id,
-                models.Pedido.id_empresa == config.id_empresa,
-            ).first()
-            if pedido:
-                historico = list(pedido.tiktok_historico or [])
+        order_ids: list[str] = []
+        if data.get("order_id"):
+            order_ids.append(str(data["order_id"]))
+        raw_order_ids = data.get("order_ids")
+        if isinstance(raw_order_ids, list):
+            for oid in raw_order_ids:
+                if oid is not None and str(oid).strip() and str(oid) not in order_ids:
+                    order_ids.append(str(oid))
+
+        invoice_status_raw = data.get("invoice_status")
+        invoice_status = str(invoice_status_raw).strip().upper() if invoice_status_raw else None
+        invalid_reason = data.get("invalid_reason")
+        package_id = data.get("package_id")
+        is_invoice_event = event_type == 36 or str(event_type) == "36" or bool(invoice_status)
+
+        if order_ids:
+            if len(order_ids) == 1:
+                pedido_match = db.query(models.Pedido).filter(
+                    models.Pedido.tiktok_order_id == order_ids[0],
+                    models.Pedido.id_empresa == config.id_empresa,
+                ).first()
+                pedidos = [pedido_match] if pedido_match is not None else []
+            else:
+                pedidos = list(
+                    db.query(models.Pedido).filter(
+                        models.Pedido.tiktok_order_id.in_(order_ids),
+                        models.Pedido.id_empresa == config.id_empresa,
+                    ).all()
+                    or []
+                )
+
+            updated_any = False
+            duplicate_count = 0
+            for pedido in pedidos:
+                historico = list(getattr(pedido, "tiktok_historico", None) or [])
                 if notification_id is not None and any(
                     isinstance(h, dict) and h.get("tts_notification_id") == notification_id
                     for h in historico
                 ):
-                    log_info(
-                        "Integracoes",
-                        "Tiktok",
-                        "process_webhook",
-                        LogStatus.IGNORED_DUPLICATE,
-                        f"Webhook duplicado ignorado: {notification_id}",
-                        context={"shop_id": shop_id, "order_id": order_id, "tts_notification_id": notification_id},
-                    )
-                    return {"status": "duplicate", "tts_notification_id": notification_id}
+                    duplicate_count += 1
+                    continue
 
-                pedido.tiktok_order_status = data.get("order_status") or pedido.tiktok_order_status
+                if data.get("order_status"):
+                    pedido.tiktok_order_status = data.get("order_status") or pedido.tiktok_order_status
+
+                if is_invoice_event:
+                    if invoice_status == "SUCCESS":
+                        pedido.tiktok_xml_enviado = True
+                    elif invoice_status in ("FAILED", "INVALID"):
+                        pedido.tiktok_xml_enviado = False
+
+                if package_id and not getattr(pedido, "tiktok_package_id", None):
+                    pedido.tiktok_package_id = str(package_id)
+
                 historico.append({
                     "tts_notification_id": notification_id,
                     "type": event_type,
                     "order_status": data.get("order_status"),
+                    "invoice_status": invoice_status_raw,
+                    "invalid_reason": invalid_reason,
+                    "package_id": package_id,
                     "timestamp": payload.get("timestamp"),
                 })
                 pedido.tiktok_historico = historico
+                updated_any = True
+
+            if pedidos and duplicate_count == len(pedidos) and not updated_any:
+                log_info(
+                    "Integracoes",
+                    "Tiktok",
+                    "process_webhook",
+                    LogStatus.IGNORED_DUPLICATE,
+                    f"Webhook duplicado ignorado: {notification_id}",
+                    context={
+                        "shop_id": shop_id,
+                        "order_id": ",".join(order_ids),
+                        "tts_notification_id": notification_id,
+                    },
+                )
+                return {"status": "duplicate", "tts_notification_id": notification_id}
+
+            if updated_any:
                 db.commit()
 
         log_info(
@@ -834,7 +1359,7 @@ class TiktokService:
             "Webhook TikTok Shop processado com sucesso",
             context={
                 "shop_id": shop_id,
-                "order_id": order_id,
+                "order_id": ",".join(order_ids),
                 "event_type": event_type,
                 "tts_notification_id": notification_id,
             },

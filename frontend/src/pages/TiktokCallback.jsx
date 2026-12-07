@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import api from '../api/axiosConfig';
@@ -7,8 +7,12 @@ import LoadingSpinner from '../components/ui/LoadingSpinner';
 const TiktokCallback = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const hasRunRef = useRef(false);
 
   useEffect(() => {
+    if (hasRunRef.current) return;
+    hasRunRef.current = true;
+
     const processAuth = async () => {
       const code = searchParams.get('code') || searchParams.get('auth_code');
       const shop_id = searchParams.get('shop_id');

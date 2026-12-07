@@ -232,7 +232,7 @@ const MainLayout = () => {
   );
 
   const isPedidosActive = location.pathname.startsWith('/pedidos');
-  const isIntegraActive = location.pathname.startsWith('/integracoes') || location.pathname.startsWith('/intelipost_configuracoes') || location.pathname.startsWith('/atendai_configuracoes') || location.pathname.startsWith('/elastic_email_configuracoes') || location.pathname.startsWith('/meli_configuracoes') || location.pathname.startsWith('/magento_configuracoes') || location.pathname.startsWith('/tiktok_configuracoes') || location.pathname.startsWith('/shopee_configuracoes') || location.pathname.startsWith('/shopee_pedidos') || location.pathname.startsWith('/email_regras') || location.pathname.startsWith('/outras_empresas_configuracoes');
+  const isIntegraActive = location.pathname.startsWith('/integracoes') || location.pathname.startsWith('/intelipost_configuracoes') || location.pathname.startsWith('/atendai_configuracoes') || location.pathname.startsWith('/elastic_email_configuracoes') || location.pathname.startsWith('/meli_configuracoes') || location.pathname.startsWith('/magento_configuracoes') || location.pathname.startsWith('/tiktok_configuracoes') || location.pathname.startsWith('/tiktok_pedidos') || location.pathname.startsWith('/shopee_configuracoes') || location.pathname.startsWith('/shopee_pedidos') || location.pathname.startsWith('/email_regras') || location.pathname.startsWith('/outras_empresas_configuracoes');
   const isFinanceiroActive = location.pathname.startsWith('/contas') || location.pathname.startsWith('/classificacao_contabil');
   const isUsuariosActive = location.pathname.startsWith('/usuarios') || location.pathname.startsWith('/perfis');
   const isEstoqueActive = location.pathname.startsWith('/estoque');

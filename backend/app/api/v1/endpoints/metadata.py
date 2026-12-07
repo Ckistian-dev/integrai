@@ -129,9 +129,36 @@ def get_model_metadata(model_name: str, current_user: models.Usuario = Depends(g
             fields=[
                 FieldMetadata(name="id", label="ID Pedido TikTok", type="text", required=False, visible=True),
                 FieldMetadata(name="create_time", label="Data Criação", type="datetime", format_mask="datetime", required=False, visible=True),
-                FieldMetadata(name="order_status", label="Status", type="text", required=False, visible=True),
+                FieldMetadata(
+                    name="order_status",
+                    label="Status",
+                    type="select",
+                    options=[
+                        {"label": "Aguardando Pagamento (Unpaid)", "value": "UNPAID"},
+                        {"label": "Em Espera (On Hold)", "value": "ON_HOLD"},
+                        {"label": "Aguardando Envio (Awaiting Shipment)", "value": "AWAITING_SHIPMENT"},
+                        {"label": "Envio Parcial (Partially Shipping)", "value": "PARTIALLY_SHIPPING"},
+                        {"label": "Aguardando Coleta (Awaiting Collection)", "value": "AWAITING_COLLECTION"},
+                        {"label": "Em Trânsito (In Transit)", "value": "IN_TRANSIT"},
+                        {"label": "Entregue (Delivered)", "value": "DELIVERED"},
+                        {"label": "Concluído (Completed)", "value": "COMPLETED"},
+                        {"label": "Cancelado (Cancelled)", "value": "CANCELLED"},
+                    ],
+                    required=False,
+                    visible=True,
+                ),
                 FieldMetadata(name="payment_amount", label="Valor Total", type="currency", format_mask="currency", required=False, visible=True),
-                FieldMetadata(name="ja_importado", label="Importado", type="boolean", required=False, visible=True),
+                FieldMetadata(
+                    name="ja_importado",
+                    label="Importado",
+                    type="select",
+                    options=[
+                        {"label": "Importado", "value": "true"},
+                        {"label": "Não Importado", "value": "false"},
+                    ],
+                    required=False,
+                    visible=True,
+                ),
                 FieldMetadata(name="buyer_email", label="E-mail", type="text", required=False, visible=True),
             ]
         )

@@ -99,8 +99,8 @@ class EmpresaBase(BaseModel):
     situacao: bool = True
     cor_sidebar: Optional[str] = "#1f2937"
     # Campos Fiscais
-    nfe_serie: Optional[int] = 1
-    nfce_serie: Optional[int] = 1
+    nfe_serie: Optional[int] = Field(1, ge=0, le=999)
+    nfce_serie: Optional[int] = Field(1, ge=0, le=999)
     ambiente_sefaz: Optional[EmpresaAmbienteSefazEnum] = EmpresaAmbienteSefazEnum.homologacao
     certificado_senha: Optional[str] = None
     certificado_nome_arquivo: Optional[str] = None
@@ -139,6 +139,8 @@ class EmpresaUpdate(BaseModel):
     certificado_senha: Optional[str] = None
     certificado_nome_arquivo: Optional[str] = None
     ambiente_sefaz: Optional[EmpresaAmbienteSefazEnum] = None
+    nfe_serie: Optional[int] = Field(None, ge=0, le=999)
+    nfce_serie: Optional[int] = Field(None, ge=0, le=999)
     id_classificacao_contabil_padrao: Optional[int] = None
     id_classificacao_contabil_cancelamento: Optional[int] = None
     validade_orcamento: Optional[int] = None
@@ -659,6 +661,12 @@ class PedidoBase(BaseModel):
     shopee_xml_enviado: Optional[bool] = False
     shopee_historico: Optional[List[Dict[str, Any]]] = None
 
+    tiktok_order_id: Optional[str] = None
+    tiktok_package_id: Optional[str] = None
+    tiktok_order_status: Optional[str] = None
+    tiktok_xml_enviado: Optional[bool] = False
+    tiktok_historico: Optional[Any] = []
+
     veiculo_placa: Optional[str] = None
     veiculo_uf: Optional[EstadoEnum] = None
     veiculo_antt: Optional[str] = None
@@ -813,6 +821,11 @@ class PedidoUpdate(BaseModel):
     meli_xml_enviado: Optional[bool] = None
     shopee_xml_enviado: Optional[bool] = None
     shopee_historico: Optional[List[Dict[str, Any]]] = None
+    tiktok_order_id: Optional[str] = None
+    tiktok_package_id: Optional[str] = None
+    tiktok_order_status: Optional[str] = None
+    tiktok_xml_enviado: Optional[bool] = None
+    tiktok_historico: Optional[Any] = None
     intelipost_criado: Optional[bool] = None
     email_enviado: Optional[bool] = None
     rastreio_enviado: Optional[bool] = None
@@ -1154,6 +1167,10 @@ class TiktokConfiguracao(TiktokConfiguracaoBase):
     id_empresa: int
     criado_em: datetime
     atualizado_em: Optional[datetime] = None
+
+    @field_serializer('app_secret', 'access_token', 'refresh_token', check_fields=False)
+    def mask_tiktok_secrets(self, v: Optional[str], _info):
+        return "********" if v else None
 
     class Config:
         from_attributes = True

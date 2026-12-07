@@ -61,6 +61,7 @@ Ative a inscrição nos seguintes tópicos/eventos para manter os pedidos sincro
 - **Order Status Change** (tipo **`1`**) — atualização de status de pedidos (pago, aguardando envio, enviado, entregue, etc.).
 - **Reverse Order / Cancellation** (tipos **`11`** e **`12`**) — solicitações de cancelamento, devolução ou reembolso.
 - **Package Update** — atualizações de pacote, despacho e rastreamento.
+- **Invoice Status Change** (tipo **`36`** — `INVOICE_STATUS_CHANGE`) — notificações de alteração de status da NF-e / fatura enviada para o TikTok Shop.
 
 ---
 
@@ -72,6 +73,8 @@ Na seção **API Permissions / Scopes** do Partner Center, solicite e aprove as 
    - Necessário para consultar `GET /authorization/202309/shops` e obter automaticamente o `shop_id` e o `shop_cipher` da loja autorizada.
 2. **`Order Information`** (`seller.order.info`) ou **`FS Order & Fulfillment Management`**
    - Necessário para listar pedidos e buscar detalhes completos dos pedidos via API v202309 (`/order/202309/orders/search` e `/order/202309/orders`).
+3. **`Fulfillment Basic`** (`seller.fulfillment.basic`)
+   - Obrigatório para envio do XML da NF-e para o TikTok Shop via `POST /fulfillment/202502/invoice/upload`.
 
 > **Importante:** Em Produção, os escopos precisam ser aprovados pela revisão do TikTok Shop antes que os vendedores consigam autorizar o app com essas permissões. Em Sandbox, você pode habilitá-los imediatamente para testes.
 
@@ -107,7 +110,7 @@ Na seção **API Permissions / Scopes** do Partner Center, solicite e aprove as 
 Antes de alterar o ambiente no ERP Talatto para **`Produção`**, verifique todos os itens abaixo:
 
 - [ ] App preenchido com descrição, ícone, política de privacidade e suporte exigidos pelo Partner Center.
-- [ ] Escopos `seller.authorization.info` e `seller.order.info` (ou `FS Order & Fulfillment Management`) **aprovados** para Produção.
+- [ ] Escopos `seller.authorization.info`, `seller.order.info` (ou `FS Order & Fulfillment Management`) e `seller.fulfillment.basic` (`Fulfillment Basic`) **aprovados** para Produção.
 - [ ] Redirect URL de Produção (`https://<SEU_DOMINIO_FRONTEND>/tiktok/callback`) cadastrada e idêntica à configurada no frontend.
 - [ ] Webhook URL de Produção (`https://<SEU_DOMINIO_BACKEND>/api/v1/tiktok/webhook`) publicada com HTTPS válido e respondendo `200 OK`.
 - [ ] Submissão do App aprovada no TikTok Shop Partner Center (status **Live / Online**).

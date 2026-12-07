@@ -363,6 +363,16 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
 
   const [expandedItems, setExpandedItems] = useState({});
   const [focusedInput, setFocusedInput] = useState(null);
+  const productSelectRefs = useRef({});
+  const pendingFocusIndexRef = useRef(null);
+
+  useEffect(() => {
+    const targetIndex = pendingFocusIndexRef.current;
+    if (targetIndex !== null && productSelectRefs.current[targetIndex]) {
+      productSelectRefs.current[targetIndex].focus();
+      pendingFocusIndexRef.current = null;
+    }
+  }, [items.length]);
   const toggleExpand = (index) => {
     setExpandedItems(prev => ({ ...prev, [index]: !prev[index] }));
   };
@@ -443,6 +453,7 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
   const handleAddItem = () => {
     const newItem = { id_produto: null, quantidade: 1, valor_unitario: null, ipi_aliquota: 0, valor_ipi: null, total_com_ipi: null };
     const newItems = [...items, newItem];
+    pendingFocusIndexRef.current = newItems.length - 1;
     triggerChange(newItems);
   };
 
@@ -533,6 +544,9 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
                 </label>
               )}
               <AsyncProductSelect
+                ref={(el) => {
+                  productSelectRefs.current[index] = el;
+                }}
                 value={item.id_produto}
                 onChange={(opt) => handleProductChange(index, opt)}
                 error={!item.id_produto && error}
@@ -700,7 +714,7 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
   );
 };
 
-const AsyncProductSelect = ({ value, onChange, error }) => {
+const AsyncProductSelect = React.forwardRef(({ value, onChange, error }, ref) => {
   const [selectedOption, setSelectedOption] = useState(null);
 
   const loadOptions = (inputValue, callback) => {
@@ -731,6 +745,7 @@ const AsyncProductSelect = ({ value, onChange, error }) => {
 
   return (
     <AsyncSelect
+      ref={ref}
       cacheOptions
       defaultOptions
       loadOptions={loadOptions}
@@ -746,7 +761,7 @@ const AsyncProductSelect = ({ value, onChange, error }) => {
       isClearable={true}
     />
   );
-};
+});
 
 export const SelectInput = ({ field, value, onChange, error, options = [], modelName, formData, disabled, placeholder, ...props }) => {
   const { label, name, required } = field || {};
@@ -1349,10 +1364,18 @@ export const DateInput = ({ field, value, onChange, error, disabled, modelName, 
  * Formata o objeto ou lista de histórico em texto estruturado e bonito para download em .txt
  */
 const formatHistoryTxt = (val, formData, fieldName = '') => {
-  const isMeli = Boolean(fieldName && (fieldName.toLowerCase().includes('meli') || fieldName.toLowerCase().includes('mercado')));
-  const isShopee = Boolean(fieldName && fieldName.toLowerCase().includes('shopee'));
+  const lowerField = fieldName ? fieldName.toLowerCase() : '';
+  const isMeli = Boolean(lowerField && (lowerField.includes('meli') || lowerField.includes('mercado')));
+  const isShopee = Boolean(lowerField && lowerField.includes('shopee'));
+  const isTiktok = Boolean(lowerField && lowerField.includes('tiktok'));
   const pedidoRef =
-    (isMeli ? (formData?.meli_order_id || formData?.meli_shipment_id) : isShopee ? formData?.shopee_order_sn : formData?.id_pedido_intelipost) ||
+    (isMeli
+      ? (formData?.meli_order_id || formData?.meli_shipment_id)
+      : isShopee
+      ? formData?.shopee_order_sn
+      : isTiktok
+      ? formData?.tiktok_order_id
+      : formData?.id_pedido_intelipost) ||
     formData?.numero_pedido ||
     formData?.id_sequencial ||
     formData?.id ||
@@ -1377,7 +1400,20 @@ const formatHistoryTxt = (val, formData, fieldName = '') => {
     }
   }
 
-  const systemTitle = isShopee
+  const hasTiktokFields = isTiktok || list.some(
+    (item) =>
+      item &&
+      typeof item === 'object' &&
+      ('invoice_status' in item ||
+        'invalid_reason' in item ||
+        'order_status' in item ||
+        'tts_notification_id' in item ||
+        (item.evento && ['IMPORTACAO', 'ENVIO_XML'].includes(item.evento)))
+  );
+
+  const systemTitle = hasTiktokFields
+    ? '              HISTÓRICO DE EVENTOS E STATUS - TIKTOK SHOP\n'
+    : isShopee
     ? '              HISTÓRICO DE EVENTOS E STATUS - SHOPEE\n'
     : isMeli
     ? '              HISTÓRICO DE EVENTOS E RASTREAMENTO - MERCADO LIVRE\n'
@@ -1427,7 +1463,11 @@ const formatHistoryTxt = (val, formData, fieldName = '') => {
     if (item.comentario || item.comment || item.provider_message) {
       text += ` • Mensagem / Comentário : ${item.comentario || item.comment || item.provider_message}\n`;
     }
-    const evtDate = item.data_evento || item.event_date || item.date;
+    const rawTs =
+      typeof item.timestamp === 'number' && item.timestamp < 1e12
+        ? item.timestamp * 1000
+        : item.timestamp;
+    const evtDate = item.data_evento || item.event_date || item.date || item.data || rawTs;
     if (evtDate) {
       text += ` • Data do Evento        : ${formatItemDate(evtDate)}\n`;
     }
@@ -1456,6 +1496,30 @@ const formatHistoryTxt = (val, formData, fieldName = '') => {
     }
     if (item.evento) {
       text += ` • Evento / Ação         : ${item.evento}\n`;
+    }
+    if (item.order_status) {
+      text += ` • Status do Pedido      : ${item.order_status}\n`;
+    }
+    if (item.invoice_status) {
+      text += ` • Status da NF-e        : ${item.invoice_status}\n`;
+    }
+    if (item.invalid_reason) {
+      text += ` • Motivo da Rejeição    : ${item.invalid_reason}\n`;
+    }
+    if (item.package_id) {
+      text += ` • ID do Pacote          : ${item.package_id}\n`;
+    }
+    if (Array.isArray(item.package_ids) && item.package_ids.length > 0) {
+      text += ` • IDs dos Pacotes       : ${item.package_ids.join(', ')}\n`;
+    }
+    if (item.chave_acesso) {
+      text += ` • Chave de Acesso NF-e  : ${item.chave_acesso}\n`;
+    }
+    if (item.numero_nf) {
+      text += ` • Número da NF-e        : ${item.numero_nf}\n`;
+    }
+    if (item.tts_notification_id) {
+      text += ` • ID Notificação TikTok : ${item.tts_notification_id}\n`;
     }
     if (item.status_shopee) {
       text += ` • Status Shopee         : ${item.status_shopee}\n`;
@@ -1499,6 +1563,7 @@ export const FileInput = ({ field, value, onChange, error, fileName, formData, o
 
   const isMeliField = Boolean(name && (name.toLowerCase().includes('meli') || name.toLowerCase().includes('mercado')));
   const isShopeeField = Boolean(name && name.toLowerCase().includes('shopee'));
+  const isTiktokField = Boolean(name && name.toLowerCase().includes('tiktok'));
   const isHistoryField = (name && name.toLowerCase().includes('historico')) || Array.isArray(value) || (typeof value === 'object' && value !== null);
 
   const handleFileChange = (e) => {
@@ -1546,6 +1611,9 @@ export const FileInput = ({ field, value, onChange, error, fileName, formData, o
       } else if (isShopeeField) {
         filePrefix = 'historico_shopee';
         pedidoRef = formData?.shopee_order_sn;
+      } else if (isTiktokField) {
+        filePrefix = 'historico_tiktok';
+        pedidoRef = formData?.tiktok_order_id;
       }
 
       pedidoRef = pedidoRef || formData?.numero_pedido || formData?.id_sequencial || formData?.id || 'pedido';
@@ -1604,6 +1672,10 @@ export const FileInput = ({ field, value, onChange, error, fileName, formData, o
       labelTermSingular = 'evento';
     } else if (isShopeeField) {
       filePrefix = 'historico_shopee.txt';
+      labelTerm = 'evento(s)';
+      labelTermSingular = 'evento';
+    } else if (isTiktokField) {
+      filePrefix = 'historico_tiktok.txt';
       labelTerm = 'evento(s)';
       labelTermSingular = 'evento';
     }

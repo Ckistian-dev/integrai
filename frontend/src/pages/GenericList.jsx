@@ -21,6 +21,7 @@ import Modal from '../components/ui/Modal';
 import ModalInutilizarNFe from '../components/nfe/ModalInutilizarNFe';
 import ModalHistoricoInutilizacoes from '../components/nfe/ModalHistoricoInutilizacoes';
 import { DefaultFiltersInput } from '../components/ui/InputFields';
+import { getDefaultSortForModel, normalizeLoadedSortForModel } from '../utils/tiktokListDefaults';
 import {
   Plus,
   Edit,
@@ -441,6 +442,7 @@ const GenericList = () => {
   const [isMeliAuthModalOpen, setIsMeliAuthModalOpen] = useState(false);
   const [pendingAuthUrl, setPendingAuthUrl] = useState('');
   const [ordersToImport, setOrdersToImport] = useState([]);
+  const [isSendingTiktokXml, setIsSendingTiktokXml] = useState(false);
 
   // --- ESTADOS PARA MODAL DANFE (COMPLETA / SIMPLIFICADA) ---
   const [isDanfeModalOpen, setIsDanfeModalOpen] = useState(false);
@@ -570,7 +572,7 @@ const GenericList = () => {
   // --- ESTADOS PARA EDIÇÃO DE TABELA ---
   const [isEditMode, setIsEditMode] = useState(false);
   const [addColumnSearch, setAddColumnSearch] = useState("");
-  const [userPreferences, setUserPreferences] = useState({ visibleColumns: null, columnWidths: {}, filters: [], sort: [{ field: 'id', direction: 'desc' }] });
+  const [userPreferences, setUserPreferences] = useState({ visibleColumns: null, columnWidths: {}, filters: [], sort: getDefaultSortForModel(modelName, false) });
   const lastSavedQuickFilterFieldsRef = useRef(JSON.stringify([]));
   const [draggedColName, setDraggedColName] = useState(null);
   const [dragTargetColName, setDragTargetColName] = useState(null);
@@ -655,14 +657,16 @@ const GenericList = () => {
 
   // --- OBTER CONFIGURAÇÃO PADRÃO DE PREFERÊNCIAS ---
   const getDefaultPreferences = (meta = metadata) => {
-    const defaultSortField = meta?.fields?.some(f => f.name === 'id_sequencial') ? 'id_sequencial' : 'id';
+    const effectiveModelName = meta?.model_name || modelName;
+    const metaHasIdSeq = meta?.fields?.some(f => f.name === 'id_sequencial');
+    const defaultSort = getDefaultSortForModel(effectiveModelName, metaHasIdSeq);
     if (!meta?.fields || meta.fields.length === 0) {
       return {
         visibleColumns: null,
         columnWidths: {},
         quickFilterFields: [],
         quickFilterValues: {},
-        sort: [{ field: defaultSortField, direction: 'desc' }],
+        sort: defaultSort,
         filters: [],
         customColumnLabels: {},
         isExplicitlyCleared: false
@@ -714,7 +718,7 @@ const GenericList = () => {
       columnWidths: {},
       quickFilterFields: defaultQuickFields,
       quickFilterValues: defaultQuickValues,
-      sort: [{ field: defaultSortField, direction: 'desc' }],
+      sort: defaultSort,
       filters: [],
       customColumnLabels: {},
       isExplicitlyCleared: false
@@ -763,7 +767,7 @@ const GenericList = () => {
       setDropdownFilterColumn("");
       setDropdownFilterValue("");
 
-      setUserPreferences({ visibleColumns: null, filters: [], sort: [{ field: 'id', direction: 'desc' }] });
+      setUserPreferences({ visibleColumns: null, filters: [], sort: getDefaultSortForModel(modelName, false) });
       setMagentoDynamicFilters([]);
       setQuickFilterValues({});
 
@@ -793,6 +797,17 @@ const GenericList = () => {
             setUserPreferences(config);
             setQuickFilterValues({});
           } else {
+            if (modelName === 'tiktok_pedidos') {
+              config.sort = normalizeLoadedSortForModel('tiktok_pedidos', config.sort, hasSeq);
+              if (!Array.isArray(config.quickFilterFields) || config.quickFilterFields.length === 0) {
+                const defaultConfig = getDefaultPreferences(metaData);
+                config.quickFilterFields = defaultConfig.quickFilterFields;
+                config.quickFilterValues = {
+                  ...(defaultConfig.quickFilterValues || {}),
+                  ...(config.quickFilterValues || {})
+                };
+              }
+            }
             setUserPreferences(config);
             if (config.quickFilterValues) {
               setQuickFilterValues(config.quickFilterValues);
@@ -1119,12 +1134,14 @@ const GenericList = () => {
         let url = '';
 
         const sortList = getSortArray(userPreferences.sort, hasIdSeq);
-        const defaultSortField = hasIdSeq ? 'id_sequencial' : 'id';
+        const defaultSort = getDefaultSortForModel(modelName, hasIdSeq);
+        const effectiveSortList = sortList.length > 0 ? sortList : defaultSort;
+        const apiSortList = isTiktokView ? effectiveSortList.slice(0, 1) : effectiveSortList;
         const params = {
           skip,
           limit: effectiveLimit,
-          sort_by: sortList.length > 0 ? sortList.map(s => s.field).join(',') : defaultSortField,
-          sort_order: sortList.length > 0 ? sortList.map(s => s.direction).join(',') : 'desc'
+          sort_by: apiSortList.map(s => s.field).join(','),
+          sort_order: apiSortList.map(s => s.direction).join(',')
         };
 
         if (isMeliView) {
@@ -1872,18 +1889,46 @@ const GenericList = () => {
       setRefreshTrigger(prev => prev + 1);
       toast.success("Conexão sincronizada com sucesso!");
     } catch (err) {
-      if (err.response && err.response.status === 403) {
+      const detail = err.response?.data?.detail || "";
+      if (
+        err.response?.status === 400 &&
+        detail.includes("Configuração") &&
+        detail.includes("não encontrada")
+      ) {
+        toast.warning("Configure App Key, App Secret e Service ID antes de conectar.");
+        navigate('/tiktok_configuracoes/new');
+      } else if (err.response && err.response.status === 403) {
         try {
           const res = await api.get('/tiktok/auth_url');
           setPendingAuthUrl(res.data.url);
           setIsTiktokAuthModalOpen(true);
         } catch (authErr) {
-          toast.error("Erro ao iniciar autenticação.");
+          toast.error(authErr.response?.data?.detail || "Erro ao iniciar autenticação.");
         }
       } else {
-        toast.error("Erro ao sincronizar conexão com Tiktok Shop.");
+        toast.error(detail || "Erro ao sincronizar conexão com Tiktok Shop.");
       }
+    } finally {
       setIsFetchingData(false);
+    }
+  };
+
+  const handleEnviarXmlTiktok = async () => {
+    if (!selectedItem) return;
+    const targetId = selectedItem.id_sequencial ?? selectedItem.id;
+    setIsSendingTiktokXml(true);
+    try {
+      const res = await api.post(`/tiktok/pedidos/${targetId}/enviar-xml`);
+      if (res.data?.success) {
+        toast.success(res.data?.message || "XML transmitido para o TikTok Shop com sucesso!");
+      } else {
+        toast.warning(res.data?.message || "Não foi possível transmitir o XML para o TikTok Shop.");
+      }
+      setRefreshTrigger(prev => prev + 1);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Erro ao enviar XML para o TikTok Shop.");
+    } finally {
+      setIsSendingTiktokXml(false);
     }
   };
 
@@ -2118,6 +2163,12 @@ const GenericList = () => {
       if (data.meli) {
         if (data.meli.success) toast.success(data.meli.message);
         else toast.warning(data.meli.message);
+      }
+
+      // 2.5. Toast para TikTok Shop
+      if (data.tiktok) {
+        if (data.tiktok.success) toast.success(data.tiktok.message);
+        else toast.warning(data.tiktok.message);
       }
 
       // 3. Toast para Intelipost
@@ -2762,6 +2813,23 @@ const GenericList = () => {
     const idx = sortList.findIndex(s => s.field === targetField || (targetField === 'id_sequencial' && s.field === 'id'));
     let newSort;
 
+    if (isTiktokView) {
+      if (idx === -1) {
+        newSort = [{ field: targetField, direction: 'asc' }];
+      } else {
+        const current = sortList[idx];
+        if (targetField === 'create_time') {
+          newSort = [{ field: 'create_time', direction: current?.direction === 'desc' ? 'asc' : 'desc' }];
+        } else if (current?.direction === 'asc') {
+          newSort = [{ field: targetField, direction: 'desc' }];
+        } else {
+          newSort = getDefaultSortForModel('tiktok_pedidos', hasIdSeq);
+        }
+      }
+      handleSavePreferences({ ...userPreferences, sort: newSort });
+      return;
+    }
+
     if (idx === -1) {
       // Nova coluna clicada: torna-se a Primária (1º) com ASC.
       // A antiga primária desloca-se para Secundária (2º). Mantém no máximo 2 ordenações.
@@ -2779,8 +2847,7 @@ const GenericList = () => {
           newSort = remaining;
         } else {
           // Se não houver secundária, reseta para ordenação padrão (id_sequencial / id desc)
-          const defaultSortField = hasIdSeq ? 'id_sequencial' : 'id';
-          newSort = [{ field: defaultSortField, direction: 'desc' }];
+          newSort = getDefaultSortForModel(modelName, hasIdSeq);
         }
       }
     } else {
@@ -2792,6 +2859,53 @@ const GenericList = () => {
     }
 
     handleSavePreferences({ ...userPreferences, sort: newSort });
+  };
+
+  const tiktokSortList = isTiktokView ? getSortArray(userPreferences.sort, false) : [];
+  const isTiktokDefaultSort =
+    tiktokSortList.length === 1 &&
+    tiktokSortList[0].field === 'create_time' &&
+    tiktokSortList[0].direction === 'desc';
+
+  const hasActiveTiktokQuickFilters = isTiktokView && (
+    (userPreferences.filters && userPreferences.filters.length > 0) ||
+    Object.values(quickFilterValues || {}).some((val) => {
+      if (!val) return false;
+      if (typeof val === 'object') {
+        return Boolean(
+          (val.term && String(val.term).trim()) ||
+          (val.value && String(val.value).trim()) ||
+          (val.start && String(val.start).trim()) ||
+          (val.end && String(val.end).trim())
+        );
+      }
+      return String(val).trim() !== '';
+    })
+  );
+
+  const handleResetTiktokToRecent = () => {
+    const clearedQuickValues = {};
+    Object.entries(quickFilterValues || {}).forEach(([k, v]) => {
+      if (v && typeof v === 'object') {
+        clearedQuickValues[k] = {
+          ...v,
+          ...('term' in v ? { term: '' } : {}),
+          ...('value' in v ? { value: '' } : {}),
+          ...('start' in v ? { start: '' } : {}),
+          ...('end' in v ? { end: '' } : {})
+        };
+      } else {
+        clearedQuickValues[k] = '';
+      }
+    });
+    setQuickFilterValues(clearedQuickValues);
+    setPage(1);
+    handleSavePreferences({
+      ...userPreferences,
+      filters: [],
+      quickFilterValues: clearedQuickValues,
+      sort: getDefaultSortForModel('tiktok_pedidos', false)
+    });
   };
 
   const removeColumn = (colName) => {
@@ -3543,6 +3657,20 @@ const GenericList = () => {
               </button>
             )}
 
+            {/* BOTÃO MAIS RECENTES TIKTOK */}
+            {isTiktokView && (!isTiktokDefaultSort || hasActiveTiktokQuickFilters) && (
+              <button
+                type="button"
+                onClick={handleResetTiktokToRecent}
+                disabled={isFetchingData}
+                className="flex items-center px-3 py-2 bg-white border border-gray-300 text-gray-700 rounded-md shadow-sm hover:bg-gray-50 text-sm font-medium disabled:opacity-70"
+                title="Restaurar ordenação padrão pelos pedidos mais recentes (Data Criação DESC)"
+              >
+                <RotateCcw size={15} className="mr-1.5" />
+                Mais recentes
+              </button>
+            )}
+
             {/* BOTÃO CONFIG SHOPEE */}
             {isShopeeView && (
               <button
@@ -3800,7 +3928,7 @@ const GenericList = () => {
             )}
 
             {/* BOTÃO INUTILIZAR NUMERAÇÃO (Apenas na tela de Inutilizações) */}
-            {modelName === 'nfe_inutilizacoes' && (
+            {modelName === 'nfe_inutilizacoes' && (user?.perfil === 'admin' || userPermissions?.acoes?.includes('inutilizar') || canCreate) && (
               <button
                 type="button"
                 onClick={() => setIsModalInutilizarOpen(true)}
@@ -3971,6 +4099,30 @@ const GenericList = () => {
                 );
               })
             }
+
+            {/* BOTÃO ENVIAR XML TIKTOK (Pedido único do TikTok Shop com NF-e autorizada) */}
+            {(modelName === 'pedidos' || isNotasFiscaisView) &&
+              selectedRowIds.length === 1 &&
+              selectedItem &&
+              (selectedItem.origem_venda === 'Tiktok Shop' ||
+                Boolean(selectedItem.tiktok_order_id) ||
+                (selectedItem.observacao || '').includes('ID Tiktok:')) &&
+              Boolean(selectedItem.xml_autorizado || selectedItem.chave_acesso) && (
+                <button
+                  type="button"
+                  onClick={handleEnviarXmlTiktok}
+                  disabled={isSendingTiktokXml || isFetchingData}
+                  className="flex items-center px-4 py-2 bg-purple-600 text-white rounded-md shadow-sm hover:bg-purple-700 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Enviar ou reenviar XML da NF-e autorizada para o TikTok Shop"
+                >
+                  {isSendingTiktokXml ? (
+                    <Loader2 size={16} className="mr-2 animate-spin" />
+                  ) : (
+                    <Send size={16} className="mr-2" />
+                  )}
+                  Enviar XML TikTok
+                </button>
+              )}
           </div>
         </div>
 
@@ -4024,13 +4176,13 @@ const GenericList = () => {
                         onDragOver={(e) => handleColumnDragOver(e, colName)}
                         onDrop={(e) => handleColumnDrop(e, colName)}
                         onDragEnd={handleColumnDragEnd}
-                        onClick={() => { if (isEditMode) toggleSort(colName); }}
+                        onClick={() => { if (isEditMode || isTiktokView) toggleSort(colName); }}
                         style={{
                           width: hasCustomWidth ? `${userPreferences.columnWidths[colName]}px` : undefined,
                           minWidth: hasCustomWidth ? `${userPreferences.columnWidths[colName]}px` : undefined,
                           maxWidth: hasCustomWidth ? `${userPreferences.columnWidths[colName]}px` : undefined
                         }}
-                        className={`${hasCustomWidth ? 'px-2' : 'px-6'} py-4 text-sm font-semibold text-gray-600 uppercase tracking-wider relative text-left transition-colors duration-150 ${isEditMode ? 'cursor-grab active:cursor-grabbing hover:bg-gray-100 group' : 'text-gray-600'
+                        className={`${hasCustomWidth ? 'px-2' : 'px-6'} py-4 text-sm font-semibold text-gray-600 uppercase tracking-wider relative text-left transition-colors duration-150 ${isEditMode ? 'cursor-grab active:cursor-grabbing hover:bg-gray-100 group' : (isTiktokView ? 'cursor-pointer hover:bg-gray-100 select-none text-gray-600' : 'text-gray-600')
                           } ${isDraggingThis
                             ? 'bg-blue-100/90 text-blue-900 border-2 border-dashed border-blue-500 shadow-lg scale-[0.98] opacity-80 z-20'
                             : ''
@@ -4071,7 +4223,7 @@ const GenericList = () => {
                             )}
                           </div>
 
-                          {isEditMode && (
+                          {(isEditMode || isTiktokView) && (
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
@@ -4088,14 +4240,16 @@ const GenericList = () => {
                                   )}
                                 </div>
                               </button>
-                              <button
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); removeColumn(colName); }}
-                                className="p-1 rounded hover:bg-red-100 text-gray-300 hover:text-red-500"
-                                title="Remover coluna"
-                              >
-                                <X size={14} />
-                              </button>
+                              {isEditMode && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); removeColumn(colName); }}
+                                  className="p-1 rounded hover:bg-red-100 text-gray-300 hover:text-red-500"
+                                  title="Remover coluna"
+                                >
+                                  <X size={14} />
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -4447,7 +4601,7 @@ const GenericList = () => {
                           key={rowId}
                           onClick={(e) => handleRowClick(e, rowId, index)}
                           onDoubleClick={() => {
-                            if (!isMeliView && !isMagentoView && !isShopeeView && !isTiktokView && modelName !== 'estoque') {
+                            if (!isMeliView && !isMagentoView && !isShopeeView && !isTiktokView && modelName !== 'estoque' && modelName !== 'nfe_inutilizacoes') {
                               const targetId = item.id_sequencial ?? rowId;
                               navigate(`/${modelName}/edit/${targetId}`);
                             }

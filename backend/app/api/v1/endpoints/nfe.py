@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Body
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import Any, Optional, List, Dict
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import io
 
 from app.core.db.database import get_db
@@ -28,12 +28,12 @@ class CorrigirNFeRequest(BaseModel):
     correcao: str
 
 class InutilizarNFeRequest(BaseModel):
-    modelo: str = "55"
-    serie: int
-    numero_inicial: int
-    numero_final: int
-    ano: Optional[int] = None
-    justificativa: str
+    modelo: str = Field("55", pattern=r"^(55|65|nfe|nfce|NFE|NFCE)$")
+    serie: int = Field(..., ge=0, le=999)
+    numero_inicial: int = Field(..., ge=1, le=999999999)
+    numero_final: int = Field(..., ge=1, le=999999999)
+    ano: Optional[int] = Field(None, ge=2000, le=2099)
+    justificativa: str = Field(..., max_length=255)
 
 
 @router.post("/nfe/emitir/{pedido_id}")

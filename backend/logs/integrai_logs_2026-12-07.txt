@@ -1,0 +1,157 @@
+[2026-12-07 08:33:20.770] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-100 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | ano: 2026
+[2026-12-07 08:33:20.776] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 206 - Rejeicao: NF-e ja esta inutilizada na Base de Dados da SEFAZ | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | cstat: 206
+[2026-12-07 08:33:20.784] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-102 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | ano: 2026
+[2026-12-07 08:33:20.791] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000001 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | cstat: 102
+HTTP Request: GET http://testserver/api/v1/nfe/inutilizacoes?limit=50&offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2187211778400'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2187211778400'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[2026-12-07 08:47:06.941] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 2, faixa 6676-6678 | id_empresa: 1 | serie: 2 | inicial: 6676 | final: 6678 | ano: 2026
+[2026-12-07 08:47:06.943] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000099 | id_empresa: 1 | serie: 2 | inicial: 6676 | final: 6678 | cstat: 102
+[2026-12-07 08:47:06.956] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026
+[2026-12-07 08:47:06.958] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat None - None | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | cstat: None
+[2026-12-07 08:47:06.975] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026
+[2026-12-07 08:47:06.976] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 241 - Rejeicao: Um numero da faixa ja foi utilizado | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | cstat: 241
+[2026-12-07 08:47:06.985] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-100 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | ano: 2026
+[2026-12-07 08:47:06.986] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 206 - Rejeicao: NF-e ja esta inutilizada na Base de Dados da SEFAZ | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | cstat: 206
+[2026-12-07 08:47:06.990] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 0, faixa 6676-6676 | id_empresa: 1 | serie: 0 | inicial: 6676 | final: 6676 | ano: 2026
+[2026-12-07 08:47:06.991] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000002 | id_empresa: 1 | serie: 0 | inicial: 6676 | final: 6676 | cstat: 102
+[2026-12-07 08:47:07.001] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-102 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | ano: 2026
+[2026-12-07 08:47:07.002] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000001 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | cstat: 102
+[2026-12-07 08:47:07.029] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1000, faixa 1-1 | id_empresa: 1 | serie: 1000 | inicial: 1 | final: 1 | ano: 2026
+[2026-12-07 08:47:07.031] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - Falha de comunicação com SEFAZ ao inutilizar numeração: Falha ao carregar certificado digital A1. Causa desconhecida. | id_empresa: 1 | serie: 1000 | inicial: 1 | final: 1
+  -> Exceção capturada: Exception: Falha ao carregar certificado digital A1. Causa desconhecida.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\LocalCache\local-packages\Python312\site-packages\pynfe\entidades\certificado.py", line 70, in separar_arquivo
+    ) = pkcs12.load_key_and_certificates(cert_conteudo, senha)[:2]
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: Could not deserialize PKCS12 data
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 6001, in inutilizar_numeracao
+    resposta = comunicacao.inutilizacao(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\LocalCache\local-packages\Python312\site-packages\pynfe\processamento\comunicacao.py", line 404, in inutilizacao
+    a1 = AssinaturaA1(self.certificado, self.certificado_senha)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\LocalCache\local-packages\Python312\site-packages\pynfe\processamento\assinatura.py", line 28, in __init__
+    self.key, self.cert = CertificadoA1(certificado).separar_arquivo(senha)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\LocalCache\local-packages\Python312\site-packages\pynfe\entidades\certificado.py", line 77, in separar_arquivo
+    raise Exception(
+Exception: Falha ao carregar certificado digital A1. Causa desconhecida.
+HTTP Request: GET http://testserver/api/v1/nfe/inutilizacoes?limit=50&offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+[2026-12-07 08:48:23.183] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 2, faixa 6676-6678 | id_empresa: 1 | modelo: 55 | serie: 2 | inicial: 6676 | final: 6678 | ano: 2026 | homologacao: False
+[2026-12-07 08:48:23.186] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000099 | id_empresa: 1 | serie: 2 | inicial: 6676 | final: 6678 | cstat: 102
+[2026-12-07 08:48:23.192] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:48:23.192] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - SEFAZ retornou HTTP 500 ao inutilizar numeração. | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | http_status: 500
+[2026-12-07 08:48:23.193] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:48:23.194] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - SOAP Fault da SEFAZ ao inutilizar numeração: Schema invalido | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676
+[2026-12-07 08:48:23.199] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:48:23.201] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 241 - Rejeicao: Um numero da faixa ja foi utilizado | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | cstat: 241 | conflitos_erp: [{'pedido_id': 99, 'numero_nf': '6676', 'serie': 2, 'status_sefaz': '100 - Autorizado o uso da NF-e', 'chave_acesso': '41261112345678000195550020000066761123456789'}]
+[2026-12-07 08:48:23.208] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-100 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 100 | final: 100 | ano: 2026 | homologacao: True
+[2026-12-07 08:48:23.209] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 206 - Rejeicao: NF-e ja esta inutilizada na Base de Dados da SEFAZ | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | cstat: 206 | conflitos_erp: []
+[2026-12-07 08:48:23.215] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 0, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 0 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:48:23.218] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000002 | id_empresa: 1 | serie: 0 | inicial: 6676 | final: 6676 | cstat: 102
+[2026-12-07 08:48:23.223] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-102 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 100 | final: 102 | ano: 2026 | homologacao: True
+[2026-12-07 08:48:23.223] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000001 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | cstat: 102
+[NFe] Conflito de Sequencial: O número 6676 (série 2) consta na faixa inutilizada 6676-6677. Saltando para o próximo...
+HTTP Request: GET http://testserver/api/v1/nfe/inutilizacoes?limit=50&offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='1939324602128'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='1939324602128'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[2026-12-07 08:51:11.284] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 2, faixa 6676-6678 | id_empresa: 1 | modelo: 55 | serie: 2 | inicial: 6676 | final: 6678 | ano: 2026 | homologacao: False
+[2026-12-07 08:51:11.286] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000099 | id_empresa: 1 | serie: 2 | inicial: 6676 | final: 6678 | cstat: 102
+[2026-12-07 08:51:11.292] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:51:11.292] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - SEFAZ retornou HTTP 500 ao inutilizar numeração. | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | http_status: 500
+[2026-12-07 08:51:11.294] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:51:11.294] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - SOAP Fault da SEFAZ ao inutilizar numeração: Schema invalido | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676
+[2026-12-07 08:51:11.300] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:51:11.303] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 241 - Rejeicao: Um numero da faixa ja foi utilizado | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | cstat: 241 | conflitos_erp: [{'pedido_id': 99, 'numero_nf': '6676', 'serie': 2, 'status_sefaz': '100 - Autorizado o uso da NF-e', 'chave_acesso': '41261112345678000195550020000066761123456789'}]
+[2026-12-07 08:51:11.310] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-100 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 100 | final: 100 | ano: 2026 | homologacao: True
+[2026-12-07 08:51:11.311] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 206 - Rejeicao: NF-e ja esta inutilizada na Base de Dados da SEFAZ | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | cstat: 206 | conflitos_erp: []
+[2026-12-07 08:51:11.317] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 0, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 0 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:51:11.317] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000002 | id_empresa: 1 | serie: 0 | inicial: 6676 | final: 6676 | cstat: 102
+[2026-12-07 08:51:11.321] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-102 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 100 | final: 102 | ano: 2026 | homologacao: True
+[2026-12-07 08:51:11.321] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000001 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | cstat: 102
+[NFe] Conflito de Sequencial: O número 6676 (série 2) consta na faixa inutilizada 6676-6677. Saltando para o próximo...
+HTTP Request: GET http://testserver/api/v1/nfe/inutilizacoes?limit=50&offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+[2026-12-07 08:53:41.596] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 2, faixa 6676-6678 | id_empresa: 1 | modelo: 55 | serie: 2 | inicial: 6676 | final: 6678 | ano: 2026 | homologacao: False
+[2026-12-07 08:53:41.597] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000099 | id_empresa: 1 | serie: 2 | inicial: 6676 | final: 6678 | cstat: 102
+[2026-12-07 08:53:41.604] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.606] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000100 | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | cstat: 102
+[2026-12-07 08:53:41.624] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.624] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - SEFAZ retornou HTTP 500 ao inutilizar numeração. | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | http_status: 500
+[2026-12-07 08:53:41.625] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.626] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - SOAP Fault da SEFAZ ao inutilizar numeração: Schema invalido | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676
+[2026-12-07 08:53:41.633] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.634] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 241 - Rejeicao: Um numero da faixa ja foi utilizado | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676 | cstat: 241 | conflitos_erp: [{'pedido_id': 99, 'numero_nf': '6676', 'serie': 2, 'status_sefaz': '100 - Autorizado o uso da NF-e', 'chave_acesso': '41261112345678000195550020000066761123456789'}]
+[2026-12-07 08:53:41.640] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-100 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 100 | final: 100 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.642] [WARNING] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_INUTILIZACAO_FAILED] - SEFAZ retornou não homologado para inutilização: cStat 206 - Rejeicao: NF-e ja esta inutilizada na Base de Dados da SEFAZ | id_empresa: 1 | serie: 1 | inicial: 100 | final: 100 | cstat: 206 | conflitos_erp: []
+[2026-12-07 08:53:41.647] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 0, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 0 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.648] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000002 | id_empresa: 1 | serie: 0 | inicial: 6676 | final: 6676 | cstat: 102
+[2026-12-07 08:53:41.655] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 100-102 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 100 | final: 102 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.657] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 135260000000001 | id_empresa: 1 | serie: 1 | inicial: 100 | final: 102 | cstat: 102
+[2026-12-07 08:53:41.662] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.662] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - Resposta inválida da SEFAZ (XML malformado): Couldn't find end of Start Tag quebrado line 1, line 1, column 22 (<string>, line 1) | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676
+  -> Exceção capturada: XMLSyntaxError: Couldn't find end of Start Tag quebrado line 1, line 1, column 22 (<string>, line 1)
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 6139, in inutilizar_numeracao
+    xml_root = safe_xml_fromstring(raw_xml_bytes)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\security_guard.py", line 130, in safe_xml_fromstring
+    return etree.fromstring(xml_data, parser=parser)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "src/lxml/etree.pyx", line 3433, in lxml.etree.fromstring
+  File "src/lxml/parser.pxi", line 2079, in lxml.etree._parseMemoryDocument
+  File "src/lxml/parser.pxi", line 1922, in lxml.etree._parseDoc
+  File "src/lxml/parser.pxi", line 1947, in lxml.etree._parseDoc_bytes
+  File "src/lxml/parser.pxi", line 1194, in lxml.etree._BaseParser._parseDoc
+  File "src/lxml/parser.pxi", line 647, in lxml.etree._ParserContext._handleParseResultDoc
+  File "src/lxml/parser.pxi", line 765, in lxml.etree._handleParseResult
+  File "src/lxml/parser.pxi", line 689, in lxml.etree._raiseParseError
+  File "<string>", line 1
+lxml.etree.XMLSyntaxError: Couldn't find end of Start Tag quebrado line 1, line 1, column 22
+[2026-12-07 08:53:41.668] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 6676-6676 | id_empresa: 1 | modelo: 55 | serie: 1 | inicial: 6676 | final: 6676 | ano: 2026 | homologacao: True
+[2026-12-07 08:53:41.668] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SEFAZ_COMMUNICATION] - XML de retorno da SEFAZ não contém cStat de inutilização. | id_empresa: 1 | serie: 1 | inicial: 6676 | final: 6676
+[NFe] Conflito de Sequencial: O número 6676 (série 2) consta na faixa inutilizada 6676-6677. Saltando para o próximo...
+HTTP Request: GET http://testserver/api/v1/nfe/inutilizacoes?limit=50&offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2114475429376'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='2114475429376'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='1952674948944'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.
+[INTELIPOST BG] Pedido #999 já sincronizado com ML exatamente com este estado (<MagicMock name='mock.query().filter().first().situacao.value.strip()' id='1952674948944'>, 'DELIVERED', 'TRK123', 'https://tracking.com', True). Ignorando duplicata.

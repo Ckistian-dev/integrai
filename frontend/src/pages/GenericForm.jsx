@@ -6,10 +6,11 @@ import { useAuth } from '../contexts/AuthContext';
 import api from '../api/axiosConfig';
 import FormRenderer from '../components/form/FormRenderer';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
-import { Save, X, Loader2, RefreshCw, ChevronDown, ChevronRight } from 'lucide-react';
+import { Save, X, Loader2, RefreshCw, ChevronDown, ChevronRight, Plug, ExternalLink, Unlink } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { MODULE_MAP, HUMAN_MODEL_NAMES, Breadcrumb } from '../components/layout/breadcrumbUtils';
 import { isValidCpf, isValidCnpj } from '../utils/validators';
+import { isValidCepFormat, lookupCepAddress, applyCepAddressToFormData } from '../utils/cepLookup';
 
 const GenericForm = ({ modelName: propModelName, propId }) => {
   const { modelName: paramModelName, id: paramId } = useParams();
@@ -47,6 +48,9 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
   const [loadingData, setLoadingData] = useState(false); // Apenas para modo de edição
   const [isSaving, setIsSaving] = useState(false); // Para o submit
   const [isSyncing, setIsSyncing] = useState(false); // Para o sync AtendAI
+  const [isTestingTiktok, setIsTestingTiktok] = useState(false);
+  const [isAuthorizingTiktok, setIsAuthorizingTiktok] = useState(false);
+  const [isDisconnectingTiktok, setIsDisconnectingTiktok] = useState(false);
   const [formErrors, setFormErrors] = useState({});
 
   const handleSyncAtendai = async () => {
@@ -61,6 +65,69 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
     }
   };
 
+  const handleTestTiktokConnection = async () => {
+    setIsTestingTiktok(true);
+    try {
+      const res = await api.post('/tiktok/teste-conexao', {
+        app_key: formData.app_key,
+        app_secret: formData.app_secret,
+      });
+      if (res.data?.sucesso) {
+        if (res.data?.requer_autorizacao) {
+          toast.info(res.data.message || 'Credenciais validadas. Autorize a loja via OAuth.');
+        } else {
+          toast.success(res.data.message || 'Conexão ativa com o TikTok Shop!');
+        }
+      } else {
+        toast.error(res.data?.message || 'Falha ao testar conexão com o TikTok Shop.');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.response?.data?.message || 'Erro ao testar conexão com o TikTok Shop.');
+    } finally {
+      setIsTestingTiktok(false);
+    }
+  };
+
+  const handleAuthorizeTiktok = async () => {
+    if (!id && !formData?.id && !formData?.id_sequencial) {
+      toast.warning('Salve as credenciais antes de autorizar a loja.');
+      return;
+    }
+    setIsAuthorizingTiktok(true);
+    try {
+      const res = await api.get('/tiktok/auth_url');
+      if (res.data?.url) {
+        window.location.href = res.data.url;
+      } else {
+        toast.error('URL de autorização do TikTok Shop indisponível.');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Erro ao gerar URL de autorização do TikTok Shop.');
+    } finally {
+      setIsAuthorizingTiktok(false);
+    }
+  };
+
+  const handleDisconnectTiktok = async () => {
+    setIsDisconnectingTiktok(true);
+    try {
+      const res = await api.delete('/tiktok/connection');
+      setFormData(prev => ({
+        ...prev,
+        access_token: '',
+        refresh_token: '',
+        shop_id: '',
+        shop_cipher: '',
+        seller_name: '',
+      }));
+      toast.success(res.data?.message || 'Conexão com o TikTok Shop desfeita com sucesso!');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Erro ao desconectar do TikTok Shop.');
+    } finally {
+      setIsDisconnectingTiktok(false);
+    }
+  };
+
   // Ref para rastrear qual campo foi editado por último (para cálculo bidirecional de frete)
   const lastEditedField = useRef(null);
 
@@ -71,16 +138,9 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
   const lastQueriedCnpjRef = useRef(null);
   const lastQueriedCepRef = useRef(null);
 
-  // Funções utilitárias para validar formato de CNPJ e CEP antes de consultar APIs externas
+  // Funções utilitárias para validar formato de CNPJ antes de consultar APIs externas
   const isValidCnpjFormat = (cnpj) => {
     return isValidCnpj(cnpj);
-  };
-
-  const isValidCepFormat = (cep) => {
-    const clean = String(cep || '').replace(/\D/g, '');
-    if (clean.length !== 8) return false;
-    if (/^(\d)\1+$/.test(clean)) return false; // descarta sequências como 00000000 ou 99999999
-    return true;
   };
 
   // Filtra abas que possuem pelo menos um campo visível
@@ -487,49 +547,20 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
     // ⚠️ Dependência 'metadata' trocada por 'tabs'
   }, [tabs, id, isEditMode, duplicateId, modelName, initializeFormData, user?.empresa?.validade_orcamento]);
 
-  // --- INTEGRAÇÃO BRASIL API ---
+  // --- INTEGRAÇÃO CEP (BrasilAPI v2 + fallback ViaCEP / BrasilAPI v1) ---
   const fetchAddressFromCep = useCallback(async (cepValue, isDeliveryAddress = false) => {
     const cep = String(cepValue).replace(/\D/g, '');
     if (!isValidCepFormat(cep)) return;
 
-    try {
-      // 1. Busca dados do CEP (Rua, Bairro, Cidade, Estado)
-      const res = await fetch(`https://brasilapi.com.br/api/cep/v2/${cep}`);
-      if (!res.ok) return;
-
-      const data = await res.json();
-
-      setFormData(prev => ({
-        ...prev,
-        [isDeliveryAddress ? 'endereco_logradouro' : 'logradouro']: prev[isDeliveryAddress ? 'endereco_logradouro' : 'logradouro'] || data.street || '',
-        [isDeliveryAddress ? 'endereco_bairro' : 'bairro']: prev[isDeliveryAddress ? 'endereco_bairro' : 'bairro'] || data.neighborhood || '',
-        [isDeliveryAddress ? 'endereco_cidade' : 'cidade']: prev[isDeliveryAddress ? 'endereco_cidade' : 'cidade'] || data.city || '',
-        [isDeliveryAddress ? 'endereco_estado' : 'estado']: prev[isDeliveryAddress ? 'endereco_estado' : 'estado'] || data.state || '',
-      }));
-
-      // 2. Busca Código IBGE (Requer Estado e Cidade)
-      if (data.state && data.city) {
-        try {
-          const resIbge = await fetch(`https://brasilapi.com.br/api/ibge/municipios/v1/${data.state}`);
-          if (resIbge.ok) {
-            const cities = await resIbge.json();
-            const normalize = (str) => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/-/g, " ").toUpperCase();
-            const targetCity = normalize(data.city);
-            const found = cities.find(c => normalize(c.nome) === targetCity);
-
-            if (found) {
-              setFormData(prev => ({
-                ...prev,
-                [isDeliveryAddress ? 'endereco_cidade_ibge' : 'cidade_ibge']: prev[isDeliveryAddress ? 'endereco_cidade_ibge' : 'cidade_ibge'] || String(found.codigo_ibge)
-              }));
-            }
-          }
-        } catch (errIbge) {
-        }
+    const address = await lookupCepAddress(cep);
+    if (!address) {
+      if (lastQueriedCepRef.current === cep) {
+        lastQueriedCepRef.current = null;
       }
-    } catch (err) {
-      // Falha silenciosa para evitar ruído de console quando a API estiver indisponível
+      return;
     }
+
+    setFormData(prev => applyCepAddressToFormData(prev, address, isDeliveryAddress));
   }, []);
 
   // --- INTEGRAÇÃO BRASIL API (CNPJ) ---
@@ -1203,6 +1234,54 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
                   )}
                   {isSyncing ? 'Sincronizando...' : 'Sincronizar Pedidos'}
                 </button>
+              )}
+
+              {modelName === 'tiktok_configuracoes' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleTestTiktokConnection}
+                    disabled={isTestingTiktok || isAuthorizingTiktok || isDisconnectingTiktok || isSaving}
+                    className="flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg shadow-md hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed"
+                  >
+                    {isTestingTiktok ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <Plug className="w-4 h-4 mr-2" />
+                    )}
+                    {isTestingTiktok ? 'Testando...' : 'Testar Conexão'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleAuthorizeTiktok}
+                    disabled={isTestingTiktok || isAuthorizingTiktok || isDisconnectingTiktok || isSaving}
+                    className="flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg shadow-md hover:bg-blue-700 disabled:bg-blue-400 disabled:cursor-not-allowed"
+                  >
+                    {isAuthorizingTiktok ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <ExternalLink className="w-4 h-4 mr-2" />
+                    )}
+                    {isAuthorizingTiktok ? 'Redirecionando...' : 'Autorizar / Conectar Loja'}
+                  </button>
+
+                  {(formData?.shop_id || formData?.seller_name || formData?.access_token) && (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectTiktok}
+                      disabled={isTestingTiktok || isAuthorizingTiktok || isDisconnectingTiktok || isSaving}
+                      className="flex items-center px-4 py-2 bg-red-600 text-white rounded-lg shadow-md hover:bg-red-700 disabled:bg-red-400 disabled:cursor-not-allowed"
+                    >
+                      {isDisconnectingTiktok ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Unlink className="w-4 h-4 mr-2" />
+                      )}
+                      {isDisconnectingTiktok ? 'Desconectando...' : 'Desconectar'}
+                    </button>
+                  )}
+                </>
               )}
 
               {/* Botão "Voltar" (Estilo cinza da imagem) */}

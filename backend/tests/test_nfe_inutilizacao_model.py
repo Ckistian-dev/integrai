@@ -45,3 +45,31 @@ class TestNfeInutilizacaoModel(unittest.TestCase):
         self.assertEqual(inut.modelo, "55")
         self.assertEqual(inut.serie, 1)
         self.assertFalse(inut.sucesso)
+
+    def test_empresa_update_schema_preserves_nfe_and_nfce_serie(self):
+        from pydantic import ValidationError
+        from app.core.db.schemas import EmpresaUpdate
+
+        payload = EmpresaUpdate(nfe_serie=3, nfce_serie=0)
+        self.assertEqual(payload.nfe_serie, 3)
+        self.assertEqual(payload.nfce_serie, 0)
+
+        with self.assertRaises(ValidationError):
+            EmpresaUpdate(nfe_serie=-1)
+
+        with self.assertRaises(ValidationError):
+            EmpresaUpdate(nfe_serie=1000)
+
+    def test_empresa_base_validates_serie_bounds(self):
+        from pydantic import ValidationError
+        from app.core.db.schemas import EmpresaBase
+
+        base_ok = EmpresaBase(cnpj="12345678000195", razao="Empresa Teste", cep="80000-000", nfe_serie=0, nfce_serie=999)
+        self.assertEqual(base_ok.nfe_serie, 0)
+        self.assertEqual(base_ok.nfce_serie, 999)
+
+        with self.assertRaises(ValidationError):
+            EmpresaBase(cnpj="12345678000195", razao="Empresa Teste", cep="80000-000", nfe_serie=-1)
+
+        with self.assertRaises(ValidationError):
+            EmpresaBase(cnpj="12345678000195", razao="Empresa Teste", cep="80000-000", nfce_serie=1000)

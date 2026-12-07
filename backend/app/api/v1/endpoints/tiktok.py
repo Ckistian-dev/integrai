@@ -1,5 +1,7 @@
 import logging
+import re
 from fastapi import APIRouter, Depends, Body, HTTPException, Request
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.core.db.database import get_db
 from app.api.dependencies import get_current_active_user
@@ -17,6 +19,9 @@ def list_tiktok_orders_proxy(
     skip: int = 0,
     limit: int = 10,
     filters: str = None,
+    sort_by: str = "create_time",
+    sort_order: str = "desc",
+    search_term: str = None,
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_active_user)
 ):
@@ -25,8 +30,17 @@ def list_tiktok_orders_proxy(
     """
     try:
         service = TiktokService(db, current_user.id_empresa)
-        data = service.list_orders(limit=limit, offset=skip, filters=filters)
+        data = service.list_orders(
+            limit=limit,
+            offset=skip,
+            filters=filters,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            search_term=search_term,
+        )
         return data
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(f"Erro ao listar pedidos Tiktok: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -157,6 +171,14 @@ def authenticate_tiktok(
     """
     code = payload.get("code")
     shop_id = payload.get("shop_id")
+    state = payload.get("state")
+    if state is not None:
+        state_str = str(state).strip()
+        if state_str and state_str != str(current_user.id_empresa):
+            raise HTTPException(
+                status_code=400,
+                detail="State inválido para a empresa autenticada.",
+            )
     if not code:
         raise HTTPException(status_code=400, detail="Código de autorização é obrigatório")
 
@@ -235,6 +257,103 @@ def sync_tiktok(
             context={"id_empresa": current_user.id_empresa},
         )
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/tiktok/connection")
+def disconnect_tiktok(
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_active_user)
+):
+    """
+    Remove os tokens e dados de conexão do TikTok Shop.
+    """
+    try:
+        service = TiktokService(db, current_user.id_empresa)
+        service.disconnect()
+        log_info(
+            "Integracoes",
+            "Tiktok",
+            "disconnect_tiktok",
+            LogStatus.SUCCESS,
+            "Conexão com o TikTok Shop desfeita com sucesso.",
+            context={"id_empresa": current_user.id_empresa},
+        )
+        return {"message": "Conexão com o TikTok Shop desfeita com sucesso!"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(
+            "Integracoes",
+            "Tiktok",
+            "disconnect_tiktok",
+            TikTokErrorCode.API_ERROR,
+            f"Erro ao desconectar TikTok Shop: {str(e)}",
+            exc=e,
+            context={"id_empresa": current_user.id_empresa},
+        )
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/tiktok/pedidos/{pedido_id}/enviar-xml")
+def enviar_xml_tiktok(
+    pedido_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_active_user)
+):
+    """
+    Envia ou reenvia o XML da NF-e autorizada de um pedido para o TikTok Shop.
+    """
+    pedido = db.query(models.Pedido).filter(
+        models.Pedido.id_empresa == current_user.id_empresa,
+        or_(
+            models.Pedido.id_sequencial == pedido_id,
+            models.Pedido.id == pedido_id,
+        ),
+    ).first()
+
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+
+    tiktok_order_id = getattr(pedido, "tiktok_order_id", None)
+    if not tiktok_order_id and getattr(pedido, "observacao", None):
+        m = re.search(r"ID Tiktok:\s*([A-Za-z0-9_-]+)", pedido.observacao or "")
+        if m:
+            tiktok_order_id = m.group(1)
+            pedido.tiktok_order_id = tiktok_order_id
+            db.commit()
+
+    if not tiktok_order_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Este pedido não possui ID do TikTok Shop (tiktok_order_id).",
+        )
+
+    if not getattr(pedido, "xml_autorizado", None):
+        raise HTTPException(
+            status_code=400,
+            detail="Este pedido não possui XML da NFe autorizado no ERP.",
+        )
+
+    service = TiktokService(db, current_user.id_empresa)
+    res = service.upload_xml(
+        order_id=str(tiktok_order_id),
+        xml_content=pedido.xml_autorizado,
+        chave_acesso=getattr(pedido, "chave_acesso", None),
+        numero_nf=getattr(pedido, "numero_nf", None),
+        package_id=getattr(pedido, "tiktok_package_id", None),
+    )
+
+    if res.get("status") == "success":
+        return {
+            "success": True,
+            "message": res.get("message") or "XML transmitido para o TikTok Shop com sucesso!",
+            "details": res,
+        }
+    return {
+        "success": False,
+        "message": res.get("message") or "Erro ao transmitir XML para o TikTok Shop.",
+        "details": res,
+    }
 
 @router.post("/tiktok/webhook")
 async def tiktok_webhook(request: Request, db: Session = Depends(get_db)):

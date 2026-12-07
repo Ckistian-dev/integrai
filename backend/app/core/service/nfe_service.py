@@ -14,7 +14,7 @@ from decimal import Decimal
 
 # Constante global para o fuso horário de Brasília
 TZ_BR = timezone(timedelta(hours=-3))
-from typing import Tuple, Optional, Dict, Any
+from typing import Tuple, Optional, Dict, Any, List
 import time # Importar para usar time.sleep()
 from lxml import etree
 from app.core.security_guard import safe_xml_fromstring
@@ -37,6 +37,7 @@ from app.core.config import settings
 from app.core.service.meli_service import MeliService
 from app.core.service.intelipost_service import IntelipostService
 from app.core.service.elastic_email_service import ElasticEmailService
+from app.core.service.tiktok_service import TiktokService
 from app.core.db import models
 from app.core.db.models import (
     PedidoSituacaoEnum, RegraRegimeEmitenteEnum, RegraTipoOperacaoEnum,
@@ -2178,22 +2179,27 @@ class NFeService:
                     "meli": None,
                     "intelipost": None,
                     "email": None,
+                    "tiktok": None,
                     "xml": pedido.xml_autorizado,
                     "pdf": pedido.pdf_danfe
                 }
 
             # --- EXECUTA INTEGRAÇÕES ---
+            self._last_tiktok_res = None
             meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
                 pedido, pedido.xml_autorizado, pedido.pdf_danfe
             )
+            tiktok_res = getattr(self, "_last_tiktok_res", None)
 
-            # Move para expedição apenas se as integrações críticas (ML e Intelipost) passaram
+            # Move para expedição apenas se as integrações críticas (ML, Intelipost e TikTok) passaram
             # Se meli_res for None (não é ML) ou meli_res["success"] for True
             # E se intelipost_res for None (não tem integração) ou intelipost_res["success"] for True
+            # E se tiktok_res for None (não é TikTok) ou tiktok_res["success"] for True
             meli_ok = (meli_res is None or meli_res.get("success"))
             intelipost_ok = (intelipost_res is None or intelipost_res.get("success"))
+            tiktok_ok = (tiktok_res is None or tiktok_res.get("success"))
 
-            if meli_ok and intelipost_ok:
+            if meli_ok and intelipost_ok and tiktok_ok:
                 pedido.situacao = PedidoSituacaoEnum.expedicao
             self.db.commit()
             
@@ -2203,6 +2209,7 @@ class NFeService:
                 "meli": meli_res,
                 "intelipost": intelipost_res,
                 "email": email_res,
+                "tiktok": tiktok_res,
                 "xml": pedido.xml_autorizado,
                 "pdf": pedido.pdf_danfe
             }
@@ -2420,26 +2427,9 @@ class NFeService:
                 
                 # Atualiza a referência local para o objeto bloqueado
                 self.empresa = empresa_lock
-                numero_nf = self.empresa.nfe_numero_sequencial
-                
-                # --- LÓGICA DE INTEGRIDADE "PERFEITA" ---
-                # Verifica se este número já foi usado por outro pedido autorizado (Evita pulos por erro humano/DB)
-                while True:
-                    conflito = self.db.query(models.Pedido).filter(
-                        models.Pedido.id_empresa == self.id_empresa,
-                        models.Pedido.numero_nf == str(numero_nf),
-                        models.Pedido.status_sefaz.like('100%')
-                    ).first()
-                    
-                    if conflito:
-                        logger.warning(f"[NFe] Conflito de Sequencial: O número {numero_nf} já foi usado no Pedido #{conflito.id}. Saltando para o próximo...")
-                        self.empresa.nfe_numero_sequencial += 1
-                        numero_nf = self.empresa.nfe_numero_sequencial
-                    else:
-                        break
+                numero_nf = self._resolver_proximo_numero_nfe(self.empresa, serie_nf=self.empresa.nfe_serie)
 
                 logger.info(f"[NFe] Iniciando emissão para Pedido #{pedido_id}. Usando número sequencial: {numero_nf}")
-            
             serie_nf = self.empresa.nfe_serie
 
             # Modalidade Frete
@@ -4127,17 +4117,21 @@ class NFeService:
                     
                     # --- EXECUTA INTEGRAÇÕES ---
                     if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
-                        meli_res, intelipost_res, email_res = None, None, None
+                        meli_res, intelipost_res, email_res, tiktok_res = None, None, None, None
                         situation_changed = False
                     else:
+                        self._last_tiktok_res = None
                         meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
                             pedido, xml_str, pdf_b64
                         )
+                        tiktok_res = getattr(self, "_last_tiktok_res", None)
 
                         # Verifica se todas as integrações ativas passaram
+                        tiktok_ok = (tiktok_res is None or tiktok_res.get("success"))
                         all_ok = (meli_res is None or meli_res.get("success")) and \
                                  (intelipost_res is None or intelipost_res.get("success")) and \
-                                 (email_res is None or email_res.get("success"))
+                                 (email_res is None or email_res.get("success")) and \
+                                 tiktok_ok
                         
                         situation_changed = False
                         if all_ok:
@@ -4153,6 +4147,7 @@ class NFeService:
                         "meli": meli_res,
                         "intelipost": intelipost_res,
                         "email": email_res,
+                        "tiktok": tiktok_res,
                         "xml": xml_str,
                         "pdf": pdf_b64
                     }
@@ -5080,11 +5075,13 @@ class NFeService:
 
     def _executar_integracoes_faturamento(self, pedido: models.Pedido, xml_str: str, pdf_b64: str) -> Tuple[dict, dict, dict]:
         """
-        Executa as integrações de faturamento (Mercado Livre, Intelipost e E-mail).
+        Executa as integrações de faturamento (Mercado Livre, Shopee, TikTok Shop, Intelipost e E-mail).
         """
         meli_res = None
         intelipost_res = None
         email_res = None
+        self._last_tiktok_res = None
+        tiktok_res = None
 
         # 1. Integração Mercado Livre
         is_ml_nfe = (pedido.origem_venda == "Mercado Livre") or bool(getattr(pedido, 'meli_order_id', None) or getattr(pedido, 'meli_pack_id', None) or getattr(pedido, 'meli_shipment_id', None))
@@ -5164,6 +5161,63 @@ class NFeService:
                 except Exception as e:
                     import logging as _logging
                     _logging.getLogger(__name__).error(f"Erro ao transmitir XML para a Shopee no pedido #{pedido.id}: {e}")
+
+        # 2.5. Integração TikTok Shop (Transmissão de XML NFe)
+        tiktok_oid = getattr(pedido, "tiktok_order_id", None)
+        if not tiktok_oid and pedido.observacao:
+            match_tt = re.search(r"ID Tiktok:\s*([A-Za-z0-9_-]+)", pedido.observacao or "")
+            if match_tt:
+                tiktok_oid = match_tt.group(1)
+
+        is_tiktok_nfe = (pedido.origem_venda == "Tiktok Shop") or bool(tiktok_oid)
+        if is_tiktok_nfe:
+            if settings.ENVIRONMENT != "production":
+                tiktok_res = {
+                    "success": True,
+                    "message": "Simulado: XML enviado para o TikTok Shop (Ambiente de Testes)",
+                }
+                pedido.tiktok_xml_enviado = True
+            else:
+                if tiktok_oid:
+                    try:
+                        tiktok_service = TiktokService(self.db, self.id_empresa)
+                        res_tt = tiktok_service.upload_xml(
+                            order_id=tiktok_oid,
+                            xml_content=xml_str,
+                            chave_acesso=pedido.chave_acesso,
+                            numero_nf=pedido.numero_nf,
+                            package_id=getattr(pedido, "tiktok_package_id", None),
+                        )
+                        if isinstance(res_tt, dict) and res_tt.get("status") == "success":
+                            tiktok_res = {
+                                "success": True,
+                                "message": res_tt.get("message") or "XML enviado com sucesso para o TikTok Shop!",
+                            }
+                            pedido.tiktok_xml_enviado = True
+                            if not getattr(pedido, "tiktok_order_id", None):
+                                pedido.tiktok_order_id = tiktok_oid
+                        else:
+                            err_msg = (
+                                res_tt.get("message")
+                                if isinstance(res_tt, dict) and res_tt.get("message")
+                                else "Erro desconhecido no upload."
+                            )
+                            tiktok_res = {
+                                "success": False,
+                                "message": f"Falha no TikTok Shop: {err_msg}",
+                            }
+                    except Exception as e:
+                        logger.error(f"Erro ao transmitir XML para o TikTok Shop no pedido #{pedido.id}: {e}")
+                        tiktok_res = {
+                            "success": False,
+                            "message": f"Erro ao enviar para TikTok Shop: {str(e)}",
+                        }
+                else:
+                    tiktok_res = {
+                        "success": False,
+                        "message": "ID do pedido TikTok Shop não encontrado para envio do XML.",
+                    }
+            self._last_tiktok_res = tiktok_res
 
         # 3. Integração Intelipost (Shipment Order)
         # O envio na Intelipost é disparado se a integração estiver configurada, exceto
@@ -5918,6 +5972,94 @@ class NFeService:
         logger.info(f"Importação da nota ID {nota_id} finalizada com sucesso.")
         return {"success": True}
 
+    def _resolver_proximo_numero_nfe(self, empresa_lock, serie_nf: Optional[int] = None) -> int:
+        """
+        Resolve o próximo número sequencial de NF-e livre de conflitos com
+        notas já autorizadas em `pedidos` e faixas já homologadas em `nfe_inutilizacoes`.
+        """
+        numero_nf = empresa_lock.nfe_numero_sequencial
+        serie_busca = serie_nf if isinstance(serie_nf, int) else getattr(empresa_lock, "nfe_serie", None)
+
+        while True:
+            conflito_pedido = self.db.query(models.Pedido).filter(
+                models.Pedido.id_empresa == self.id_empresa,
+                models.Pedido.numero_nf == str(numero_nf),
+                models.Pedido.status_sefaz.like('100%')
+            ).first()
+
+            if isinstance(conflito_pedido, models.Pedido):
+                logger.warning(
+                    f"[NFe] Conflito de Sequencial: O número {numero_nf} já foi usado no Pedido #{conflito_pedido.id}. Saltando para o próximo..."
+                )
+                empresa_lock.nfe_numero_sequencial += 1
+                numero_nf = empresa_lock.nfe_numero_sequencial
+                continue
+
+            if isinstance(serie_busca, int):
+                conflito_inut = self.db.query(models.NfeInutilizacao).filter(
+                    models.NfeInutilizacao.id_empresa == self.id_empresa,
+                    models.NfeInutilizacao.sucesso == True,
+                    models.NfeInutilizacao.modelo == "55",
+                    models.NfeInutilizacao.serie == serie_busca,
+                    models.NfeInutilizacao.numero_inicial <= numero_nf,
+                    models.NfeInutilizacao.numero_final >= numero_nf,
+                ).first()
+
+                if isinstance(conflito_inut, models.NfeInutilizacao):
+                    logger.warning(
+                        f"[NFe] Conflito de Sequencial: O número {numero_nf} (série {serie_busca}) consta na faixa inutilizada "
+                        f"{conflito_inut.numero_inicial}-{conflito_inut.numero_final}. Saltando para o próximo..."
+                    )
+                    empresa_lock.nfe_numero_sequencial = max(empresa_lock.nfe_numero_sequencial + 1, conflito_inut.numero_final + 1)
+                    numero_nf = empresa_lock.nfe_numero_sequencial
+                    continue
+
+            break
+
+        return numero_nf
+
+    def _buscar_conflitos_inutilizacao_erp(
+        self,
+        numero_inicial: int,
+        numero_final: int,
+        modelo_codigo: str = "55"
+    ) -> List[Dict[str, Any]]:
+        """
+        Quando a SEFAZ rejeita com cStat 241, localiza pedidos no ERP cujos números
+        estejam dentro da faixa informada para diagnosticar série/uso prévio.
+        """
+        if numero_final - numero_inicial > 1000:
+            return []
+
+        numeros_alvo = [str(n) for n in range(numero_inicial, numero_final + 1)]
+        try:
+            pedidos = self.db.query(models.Pedido).filter(
+                models.Pedido.id_empresa == self.id_empresa,
+                models.Pedido.numero_nf.in_(numeros_alvo)
+            ).all()
+        except Exception:
+            return []
+
+        conflitos: List[Dict[str, Any]] = []
+        for p in pedidos or []:
+            if not isinstance(p, models.Pedido):
+                continue
+            serie_chave = None
+            chave = getattr(p, "chave_acesso", None) or ""
+            if len(chave) == 44:
+                if modelo_codigo and chave[20:22] != modelo_codigo:
+                    continue
+                if chave[22:25].isdigit():
+                    serie_chave = int(chave[22:25])
+            conflitos.append({
+                "pedido_id": getattr(p, "id_sequencial", None) or getattr(p, "id", None),
+                "numero_nf": getattr(p, "numero_nf", None),
+                "serie": serie_chave,
+                "status_sefaz": getattr(p, "status_sefaz", None),
+                "chave_acesso": chave or None,
+            })
+        return conflitos
+
     def inutilizar_numeracao(
         self,
         modelo: str,
@@ -5933,20 +6075,51 @@ class NFeService:
         Persiste a tentativa no histórico em nfe_inutilizacoes.
         """
         # 1. Validações prévias
-        if not justificativa or len(justificativa.strip()) < 15:
+        modelo_norm = str(modelo or "").strip().lower()
+        if modelo_norm not in ("55", "65", "nfe", "nfce"):
+            raise HTTPException(
+                status_code=400,
+                detail="Modelo fiscal inválido. Utilize '55' (NF-e) ou '65' (NFC-e)."
+            )
+        modelo_codigo = "55" if modelo_norm in ("55", "nfe") else "65"
+        modelo_sefaz = "nfe" if modelo_codigo == "55" else "nfce"
+
+        just_limpa = (justificativa or "").strip()
+        if len(just_limpa) < 15:
             raise HTTPException(
                 status_code=400,
                 detail="A justificativa deve conter no mínimo 15 caracteres para inutilização na SEFAZ."
             )
-
-        if numero_inicial is None or numero_final is None or numero_inicial <= 0 or numero_final < numero_inicial:
+        if len(just_limpa) > 255:
             raise HTTPException(
                 status_code=400,
-                detail="Faixa de numeração inválida. O número final deve ser maior ou igual ao número inicial, e ambos maiores que zero."
+                detail="A justificativa deve conter no máximo 255 caracteres."
             )
 
-        if serie is None or serie < 0:
-            raise HTTPException(status_code=400, detail="Série inválida.")
+        if (
+            numero_inicial is None
+            or numero_final is None
+            or numero_inicial <= 0
+            or numero_final < numero_inicial
+            or numero_final > 999999999
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Faixa de numeração inválida. Informe números entre 1 e 999.999.999 com número final >= número inicial."
+            )
+
+        if serie is None or serie < 0 or serie > 999:
+            raise HTTPException(
+                status_code=400,
+                detail="Série inválida. Informe um número entre 0 e 999."
+            )
+
+        ano_inut = ano or datetime.now(TZ_BR).year
+        if ano_inut < 2000 or ano_inut > 2099:
+            raise HTTPException(
+                status_code=400,
+                detail="Ano inválido. Informe um ano de 4 dígitos entre 2000 e 2099."
+            )
 
         if not self.empresa.certificado_arquivo or not self.empresa.certificado_senha:
             raise HTTPException(
@@ -5973,11 +6146,12 @@ class NFeService:
             uf_empresa = self.empresa.estado.value if hasattr(self.empresa.estado, "value") else str(self.empresa.estado)
             uf_empresa = uf_empresa.upper()
 
+            is_development = settings.ENVIRONMENT != "production"
             ambiente_homologacao = (
                 self.empresa.ambiente_sefaz == models.EmpresaAmbienteSefazEnum.homologacao
                 or (hasattr(self.empresa.ambiente_sefaz, "value") and self.empresa.ambiente_sefaz.value == 2)
                 or self.empresa.ambiente_sefaz == 2
-            )
+            ) or is_development
 
             comunicacao = ComunicacaoSefaz(
                 uf=uf_empresa,
@@ -5986,14 +6160,12 @@ class NFeService:
                 homologacao=ambiente_homologacao
             )
 
-            ano_inut = ano or datetime.now().year
-            modelo_sefaz = "nfe" if str(modelo) in ("55", "nfe") else "nfce"
             cnpj_limpo = re.sub(r"\D", "", str(self.empresa.cnpj or ""))
 
             log_info(
                 "NFE", "nfe_service", "inutilizar_numeracao", LogStatus.PROCESSING,
-                f"Transmitindo pedido de inutilização para SEFAZ: mod {modelo}, série {serie}, faixa {numero_inicial}-{numero_final}",
-                {"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final, "ano": ano_inut}
+                f"Transmitindo pedido de inutilização para SEFAZ: mod {modelo_codigo}, série {serie}, faixa {numero_inicial}-{numero_final}",
+                {"id_empresa": self.id_empresa, "modelo": modelo_codigo, "serie": serie, "inicial": numero_inicial, "final": numero_final, "ano": ano_inut, "homologacao": ambiente_homologacao}
             )
 
             # 3. Transmissão para SEFAZ
@@ -6003,7 +6175,7 @@ class NFeService:
                     cnpj=cnpj_limpo,
                     numero_inicial=numero_inicial,
                     numero_final=numero_final,
-                    justificativa=justificativa.strip(),
+                    justificativa=just_limpa,
                     ano=ano_inut,
                     serie=str(serie)
                 )
@@ -6016,7 +6188,15 @@ class NFeService:
                 )
                 raise HTTPException(status_code=502, detail=f"Erro na comunicação com a SEFAZ: {str(e)}")
 
-            # 4. Parse e Extração do Retorno
+            # 4. Validação HTTP / Parse e Extração do Retorno
+            if hasattr(resposta, "status_code") and isinstance(resposta.status_code, int) and resposta.status_code != 200:
+                log_error(
+                    "NFE", "nfe_service", "inutilizar_numeracao", NfeErrorCode.SEFAZ_COMMUNICATION,
+                    f"SEFAZ retornou HTTP {resposta.status_code} ao inutilizar numeração.",
+                    context={"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final, "http_status": resposta.status_code}
+                )
+                raise HTTPException(status_code=502, detail=f"SEFAZ retornou erro HTTP {resposta.status_code} ao processar a inutilização.")
+
             raw_xml = resposta
             if hasattr(resposta, "content"):
                 raw_xml = resposta.content
@@ -6033,50 +6213,77 @@ class NFeService:
                 raw_xml_bytes = str(raw_xml).encode("utf-8")
                 xml_str = str(raw_xml)
 
+            try:
+                xml_root = safe_xml_fromstring(raw_xml_bytes)
+            except Exception as e:
+                log_error(
+                    "NFE", "nfe_service", "inutilizar_numeracao", NfeErrorCode.SEFAZ_COMMUNICATION,
+                    f"Resposta inválida da SEFAZ (XML malformado): {e}",
+                    exc=e,
+                    context={"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final}
+                )
+                raise HTTPException(status_code=502, detail="Resposta XML inválida retornada pela SEFAZ.")
+
+            fault_nodes = xml_root.xpath("//*[local-name()='Fault']")
+            if fault_nodes:
+                fault_text_nodes = xml_root.xpath("//*[local-name()='Fault']//*[local-name()='Text' or local-name()='faultstring']")
+                fault_msg = (fault_text_nodes[0].text.strip() if fault_text_nodes and fault_text_nodes[0].text else "SOAP Fault retornado pela SEFAZ")
+                log_error(
+                    "NFE", "nfe_service", "inutilizar_numeracao", NfeErrorCode.SEFAZ_COMMUNICATION,
+                    f"SOAP Fault da SEFAZ ao inutilizar numeração: {fault_msg}",
+                    context={"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final}
+                )
+                raise HTTPException(status_code=502, detail=f"Erro SOAP na SEFAZ: {fault_msg}")
+
             cstat = None
             xmotivo = None
             protocolo = None
             dh_recbto = None
 
-            try:
-                xml_root = safe_xml_fromstring(raw_xml_bytes)
-                cstat_nodes = xml_root.xpath("//*[local-name()='cStat']")
-                if cstat_nodes and cstat_nodes[0].text:
-                    cstat = cstat_nodes[0].text.strip()
+            cstat_nodes = xml_root.xpath("//*[local-name()='infInut']/*[local-name()='cStat']") or xml_root.xpath("//*[local-name()='cStat']")
+            if cstat_nodes and cstat_nodes[0].text:
+                cstat = cstat_nodes[0].text.strip()
 
-                xmotivo_nodes = xml_root.xpath("//*[local-name()='xMotivo']")
-                if xmotivo_nodes and xmotivo_nodes[0].text:
-                    xmotivo = xmotivo_nodes[0].text.strip()
+            xmotivo_nodes = xml_root.xpath("//*[local-name()='infInut']/*[local-name()='xMotivo']") or xml_root.xpath("//*[local-name()='xMotivo']")
+            if xmotivo_nodes and xmotivo_nodes[0].text:
+                xmotivo = xmotivo_nodes[0].text.strip()
 
-                protocolo_nodes = xml_root.xpath("//*[local-name()='nProt']")
-                if protocolo_nodes and protocolo_nodes[0].text:
-                    protocolo = protocolo_nodes[0].text.strip()
+            protocolo_nodes = xml_root.xpath("//*[local-name()='infInut']/*[local-name()='nProt']") or xml_root.xpath("//*[local-name()='nProt']")
+            if protocolo_nodes and protocolo_nodes[0].text:
+                protocolo = protocolo_nodes[0].text.strip()
 
-                dhrecbto_nodes = xml_root.xpath("//*[local-name()='dhRecbto']")
-                if dhrecbto_nodes and dhrecbto_nodes[0].text:
-                    dh_str = dhrecbto_nodes[0].text.strip()
-                    try:
-                        dh_recbto = datetime.fromisoformat(dh_str)
-                    except Exception:
-                        dh_recbto = datetime.utcnow()
-            except Exception as e:
-                logger.warning(f"Erro ao processar XML de retorno da inutilização: {e}")
+            dhrecbto_nodes = xml_root.xpath("//*[local-name()='infInut']/*[local-name()='dhRecbto']") or xml_root.xpath("//*[local-name()='dhRecbto']")
+            if dhrecbto_nodes and dhrecbto_nodes[0].text:
+                dh_str = dhrecbto_nodes[0].text.strip()
+                try:
+                    parsed_dt = datetime.fromisoformat(dh_str)
+                    dh_recbto = parsed_dt.replace(tzinfo=None)
+                except Exception:
+                    dh_recbto = None
+
+            if not cstat:
+                log_error(
+                    "NFE", "nfe_service", "inutilizar_numeracao", NfeErrorCode.SEFAZ_COMMUNICATION,
+                    "XML de retorno da SEFAZ não contém cStat de inutilização.",
+                    context={"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final}
+                )
+                raise HTTPException(status_code=502, detail="Resposta da SEFAZ sem código de status (cStat).")
 
             if dh_recbto is None:
-                dh_recbto = datetime.utcnow()
+                dh_recbto = datetime.now(TZ_BR).replace(tzinfo=None)
 
             sucesso = (cstat == "102")
 
-            # 5. Persistência no Banco de Dados
+            # 5. Persistência no Banco de Dados e Sincronismo de Sequencial
             registro = models.NfeInutilizacao(
                 id_empresa=self.id_empresa,
                 id_usuario=id_usuario,
-                modelo="55" if str(modelo) in ("55", "nfe") else "65",
+                modelo=modelo_codigo,
                 serie=serie,
                 numero_inicial=numero_inicial,
                 numero_final=numero_final,
                 ano=ano_inut,
-                justificativa=justificativa.strip(),
+                justificativa=just_limpa,
                 cstat=cstat,
                 xmotivo=xmotivo,
                 protocolo=protocolo,
@@ -6085,11 +6292,36 @@ class NFeService:
                 sucesso=sucesso
             )
             self.db.add(registro)
+
+            if sucesso and not ambiente_homologacao:
+                empresa_lock = self.db.query(models.Empresa).with_for_update().populate_existing().filter(
+                    models.Empresa.id == self.id_empresa
+                ).first()
+                alvo_empresa = empresa_lock if isinstance(empresa_lock, models.Empresa) else self.empresa
+                if modelo_codigo == "55":
+                    serie_cfg = getattr(alvo_empresa, "nfe_serie", None)
+                    seq_atual = getattr(alvo_empresa, "nfe_numero_sequencial", None)
+                    if isinstance(seq_atual, int) and (not isinstance(serie_cfg, int) or serie == serie_cfg):
+                        if numero_inicial <= seq_atual <= numero_final:
+                            alvo_empresa.nfe_numero_sequencial = numero_final + 1
+                else:
+                    serie_cfg = getattr(alvo_empresa, "nfce_serie", None)
+                    seq_atual = getattr(alvo_empresa, "nfce_numero_sequencial", None)
+                    if isinstance(seq_atual, int) and (not isinstance(serie_cfg, int) or serie == serie_cfg):
+                        if numero_inicial <= seq_atual <= numero_final:
+                            alvo_empresa.nfce_numero_sequencial = numero_final + 1
+
             self.db.commit()
             try:
                 self.db.refresh(registro)
             except Exception:
                 pass
+
+            conflitos_erp: List[Dict[str, Any]] = []
+            if cstat == "241":
+                conflitos_erp = self._buscar_conflitos_inutilizacao_erp(
+                    numero_inicial, numero_final, modelo_codigo=modelo_codigo
+                )
 
             if sucesso:
                 log_info(
@@ -6101,10 +6333,10 @@ class NFeService:
                 log_warning(
                     "NFE", "nfe_service", "inutilizar_numeracao", NfeErrorCode.INUTILIZACAO_FAILED,
                     f"SEFAZ retornou não homologado para inutilização: cStat {cstat} - {xmotivo}",
-                    {"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final, "cstat": cstat}
+                    {"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final, "cstat": cstat, "conflitos_erp": conflitos_erp}
                 )
 
-            return {
+            resultado: Dict[str, Any] = {
                 "id": getattr(registro, "id", None),
                 "sucesso": sucesso,
                 "cstat": cstat,
@@ -6112,6 +6344,9 @@ class NFeService:
                 "protocolo": protocolo,
                 "data_recebimento": dh_recbto.isoformat() if hasattr(dh_recbto, "isoformat") else str(dh_recbto)
             }
+            if conflitos_erp:
+                resultado["conflitos_erp"] = conflitos_erp
+            return resultado
 
         finally:
             if temp_path and isinstance(temp_path, (str, bytes, os.PathLike)):

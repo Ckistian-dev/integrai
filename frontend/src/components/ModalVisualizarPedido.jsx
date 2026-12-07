@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { FaFilePdf, FaBuilding } from 'react-icons/fa';
 import html2pdf from 'html2pdf.js';
 import { toast } from 'react-toastify';
+import { calcularValoresItem, calcularTotaisPedido } from '../utils/pedidoCalculos';
 
 // Objeto padrão para evitar erros caso o pedido venha nulo
 const pedidoVazio = {
@@ -29,43 +30,6 @@ const pedidoVazio = {
     itens: '[]', // Alterado para corresponder ao schema do backend
     pagamento: '[]', // Alterado para corresponder ao schema do backend
 };
-
-// =================================================================================
-// LÓGICA DE CÁLCULO
-// =================================================================================
-
-const calcularValoresItem = (item, produtoInfo) => {
-    const quantidade = Number(item.quantidade) || Number(item.quantidade_itens) || 1;
-    const desconto = Number(item.desconto) || 0;
-
-    // Valor Unitário: Prioridade para o valor salvo no pedido
-    let precoUnitario = Number(item.valor_unitario) || Number(item.preco_unitario) || 0;
-
-    // Se não tiver valor no pedido, usa o do banco de dados (produto atual)
-    if (precoUnitario === 0 && produtoInfo && produtoInfo.preco) {
-        precoUnitario = parseFloat(produtoInfo.preco);
-    }
-
-    const subtotal = (quantidade * precoUnitario) - desconto;
-
-    // IPI: Prioridade para o valor salvo no item, senão calcula pela alíquota do produto
-    const ipiAliquota = Number(item.ipi_aliquota) || (produtoInfo ? Number(produtoInfo.ipi_aliquota) : 0) || 0;
-    const valorIpi = Number(item.valor_ipi) || (subtotal * (ipiAliquota / 100)) || 0;
-
-    // Total do item com IPI
-    const totalComIpi = subtotal + valorIpi;
-
-    return { 
-        ...item, 
-        preco_unitario: precoUnitario,
-        desconto: desconto,
-        subtotal: subtotal,
-        valor_ipi: valorIpi,
-        ipi_aliquota: ipiAliquota,
-        total_com_desconto: totalComIpi 
-    };
-};
-
 
 // =================================================================================
 // COMPONENTES DE VISUALIZAÇÃO
@@ -268,18 +232,22 @@ function TabelaItens({ itens }) {
     );
 }
 
-function TotaisOrcamento({ pedido, totalItensRecalculado, totalIpi }) {
-    const valorFrete = Number(pedido.valor_frete) || 0;
-    const ipiFrete = Number(pedido.ipi_frete) || 0;
-    const descontoGeral = Number(pedido.desconto) || 0;
-    const totalFinal = totalItensRecalculado + totalIpi + valorFrete + ipiFrete - descontoGeral;
+function TotaisOrcamento({ totais }) {
+    const {
+        totalItens,
+        totalIpi,
+        valorFrete,
+        ipiFrete,
+        descontoGeral,
+        totalFinal,
+    } = totais;
 
     return (
         <div className="flex justify-end mt-6 text-sm px-2">
             <div className="w-full">
                 <div className="flex justify-between py-1">
                     <span className="text-gray-600">Total dos Itens:</span>
-                    <span className="font-medium text-gray-800">{formatarValor(totalItensRecalculado)}</span>
+                    <span className="font-medium text-gray-800">{formatarValor(totalItens)}</span>
                 </div>
                 {(totalIpi + ipiFrete) > 0 && (
                     <div className="flex justify-between py-1">
@@ -400,13 +368,9 @@ export default function ModalVisualizarPedido({ pedido = pedidoVazio, onClose })
         });
     }, [itensOriginais, produtosDisponiveis, loading]);
     
-    const totalItensRecalculado = useMemo(() => {
-        return itensEnriquecidosECalculados.reduce((acc, item) => acc + (item.subtotal || 0), 0);
-    }, [itensEnriquecidosECalculados]);
-
-    const totalIpi = useMemo(() => {
-        return itensEnriquecidosECalculados.reduce((acc, item) => acc + (item.valor_ipi || 0), 0);
-    }, [itensEnriquecidosECalculados]);
+    const totaisPedido = useMemo(() => {
+        return calcularTotaisPedido(pedido, itensEnriquecidosECalculados);
+    }, [pedido, itensEnriquecidosECalculados]);
 
     const formasPagamento = useMemo(() => {
         try {
@@ -457,7 +421,7 @@ export default function ModalVisualizarPedido({ pedido = pedidoVazio, onClose })
                             <DetalhesGerais pedido={pedido} />
                             <SecaoCliente cliente={pedido.cliente} nomeFallback={pedido.cliente_nome} />
                             <TabelaItens itens={itensEnriquecidosECalculados} />
-                            <TotaisOrcamento pedido={pedido} totalItensRecalculado={totalItensRecalculado} totalIpi={totalIpi} />
+                            <TotaisOrcamento totais={totaisPedido} />
                             <InformacoesAdicionais observacao={pedido.observacoes_nf} />
                         </>
                     )}

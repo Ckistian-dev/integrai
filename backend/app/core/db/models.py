@@ -1269,7 +1269,9 @@ class Pedido(Base):
 
     # Campos Integração TikTok Shop (Aba Integrações)
     tiktok_order_id = Column(String, nullable=True, index=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'ID Pedido TikTok'})
+    tiktok_package_id = Column(String, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'ID Pacote TikTok'})
     tiktok_order_status = Column(String, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'Status TikTok'})
+    tiktok_xml_enviado = Column(Boolean, default=False, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'XML enviado TikTok?'})
     tiktok_historico = Column(JSON, default=list, nullable=True, info={'tab': 'Integrações', 'sub_tab': 'Tiktok Shop', 'label': 'Histórico Eventos (TikTok Shop)', 'component': 'file'})
     
     # Campos de Status de Integração (Elastic Email)

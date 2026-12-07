@@ -1,4 +1,4 @@
-import React, { Fragment, useState, useEffect } from 'react';
+import React, { Fragment, useState, useEffect, useRef } from 'react';
 import { Transition, Dialog } from '@headlessui/react';
 import { X, FileX, AlertTriangle, Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -13,26 +13,67 @@ const ModalInutilizarNFe = ({
 
   const [modelo, setModelo] = useState('55');
   const [serie, setSerie] = useState('1');
+  const [empresaSeries, setEmpresaSeries] = useState({ nfe: '1', nfce: '1' });
   const [numeroInicial, setNumeroInicial] = useState('');
   const [numeroFinal, setNumeroFinal] = useState('');
   const [ano, setAno] = useState(String(currentYear));
   const [justificativa, setJustificativa] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [hasManuallyEditedFinal, setHasManuallyEditedFinal] = useState(false);
+  const hasManuallyEditedSerieRef = useRef(false);
+  const modeloRef = useRef('55');
 
-  // Reseta formulário sempre que o modal for aberto
+  // Reseta formulário e carrega série configurada da empresa ativa ao abrir
   useEffect(() => {
-    if (isOpen) {
-      setModelo('55');
-      setSerie('1');
-      setNumeroInicial('');
-      setNumeroFinal('');
-      setAno(String(new Date().getFullYear()));
-      setJustificativa('');
-      setIsLoading(false);
-      setHasManuallyEditedFinal(false);
-    }
+    if (!isOpen) return;
+
+    let cancelled = false;
+    modeloRef.current = '55';
+    hasManuallyEditedSerieRef.current = false;
+    setModelo('55');
+    setSerie('1');
+    setEmpresaSeries({ nfe: '1', nfce: '1' });
+    setNumeroInicial('');
+    setNumeroFinal('');
+    setAno(String(new Date().getFullYear()));
+    setJustificativa('');
+    setIsLoading(false);
+    setHasManuallyEditedFinal(false);
+
+    api.get('/generic/empresas')
+      .then((res) => {
+        if (cancelled) return;
+        const emp = res?.data?.items?.[0];
+        if (!emp) return;
+        const nfeSerie = emp.nfe_serie !== undefined && emp.nfe_serie !== null ? String(emp.nfe_serie) : '1';
+        const nfceSerie = emp.nfce_serie !== undefined && emp.nfce_serie !== null ? String(emp.nfce_serie) : '1';
+        setEmpresaSeries({ nfe: nfeSerie, nfce: nfceSerie });
+        if (!hasManuallyEditedSerieRef.current) {
+          setSerie(modeloRef.current === '65' ? nfceSerie : nfeSerie);
+        }
+      })
+      .catch(() => {
+        // Fallback silencioso para '1' caso não consiga consultar empresa
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
+
+  const handleModeloChange = (e) => {
+    const nextModelo = e.target.value;
+    modeloRef.current = nextModelo;
+    setModelo(nextModelo);
+    if (!hasManuallyEditedSerieRef.current) {
+      setSerie(nextModelo === '65' ? empresaSeries.nfce : empresaSeries.nfe);
+    }
+  };
+
+  const handleSerieChange = (e) => {
+    setSerie(e.target.value);
+    hasManuallyEditedSerieRef.current = true;
+  };
 
   const handleNumeroInicialChange = (e) => {
     const val = e.target.value;
@@ -57,13 +98,13 @@ const ModalInutilizarNFe = ({
     const nAno = parseInt(ano, 10);
     const just = justificativa.trim();
 
-    if (isNaN(nInicial) || nInicial <= 0) {
-      toast.warning('Informe um Número Inicial válido (maior que zero).');
+    if (isNaN(nInicial) || nInicial <= 0 || nInicial > 999999999) {
+      toast.warning('Informe um Número Inicial válido (entre 1 e 999.999.999).');
       return;
     }
 
-    if (isNaN(nFinal) || nFinal <= 0) {
-      toast.warning('Informe um Número Final válido (maior que zero).');
+    if (isNaN(nFinal) || nFinal <= 0 || nFinal > 999999999) {
+      toast.warning('Informe um Número Final válido (entre 1 e 999.999.999).');
       return;
     }
 
@@ -72,8 +113,8 @@ const ModalInutilizarNFe = ({
       return;
     }
 
-    if (isNaN(nSerie) || nSerie < 0) {
-      toast.warning('Informe uma Série válida.');
+    if (isNaN(nSerie) || nSerie < 0 || nSerie > 999) {
+      toast.warning('Informe uma Série válida (entre 0 e 999).');
       return;
     }
 
@@ -105,9 +146,19 @@ const ModalInutilizarNFe = ({
       const xMotivo = data.xmotivo || data.xMotivo || 'Numeração inutilizada com sucesso';
 
       if (data.sucesso === false) {
-        const hint = String(data.cstat) === '241'
-          ? ' Esta numeração já foi utilizada na SEFAZ (autorizada/cancelada) e não pode ser inutilizada. Consulte a NF-e no portal da SEFAZ.'
-          : '';
+        let hint = '';
+        if (String(data.cstat) === '241') {
+          let conflitos = '';
+          if (Array.isArray(data.conflitos_erp) && data.conflitos_erp.length > 0) {
+            const limite = 5;
+            const exibidos = data.conflitos_erp.slice(0, limite)
+              .map((c) => `NF ${c.numero_nf}${c.serie !== null && c.serie !== undefined ? ` (Série ${c.serie})` : ''} - Pedido #${c.pedido_id}${c.status_sefaz ? ` [${c.status_sefaz}]` : ''}`)
+              .join('; ');
+            const restante = data.conflitos_erp.length > limite ? ` e mais ${data.conflitos_erp.length - limite}` : '';
+            conflitos = ` Registros no ERP nesta faixa: ${exibidos}${restante}.`;
+          }
+          hint = ` Ao menos um número da faixa já foi utilizado na SEFAZ (autorizado, cancelado ou denegado) para a série ${nSerie}. Verifique se a Série está correta ou divida a faixa excluindo o número já utilizado.${conflitos}`;
+        }
         toast.error(`SEFAZ rejeitou a inutilização (cStat ${data.cstat || '?'}): ${xMotivo}.${hint}`);
         if (onSuccess) {
           onSuccess(data); // atualiza histórico, que registra a tentativa rejeitada
@@ -127,8 +178,12 @@ const ModalInutilizarNFe = ({
 
       onClose();
     } catch (err) {
+      const rawDetail = err.response?.data?.detail;
+      const formattedDetail = Array.isArray(rawDetail)
+        ? rawDetail.map((d) => d?.msg || JSON.stringify(d)).join('; ')
+        : rawDetail;
       const errorDetail =
-        err.response?.data?.detail ||
+        formattedDetail ||
         err.response?.data?.xmotivo ||
         err.message ||
         'Falha ao comunicar inutilização com a SEFAZ.';
@@ -214,7 +269,7 @@ const ModalInutilizarNFe = ({
                       </label>
                       <select
                         value={modelo}
-                        onChange={(e) => setModelo(e.target.value)}
+                        onChange={handleModeloChange}
                         disabled={isLoading}
                         className="w-full text-sm border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-rose-500 focus:border-rose-500 bg-white"
                       >
@@ -229,15 +284,19 @@ const ModalInutilizarNFe = ({
                       </label>
                       <input
                         type="number"
-                        min="1"
+                        min="0"
+                        max="999"
                         step="1"
                         value={serie}
-                        onChange={(e) => setSerie(e.target.value)}
+                        onChange={handleSerieChange}
                         disabled={isLoading}
                         className="w-full text-sm border border-gray-300 rounded-lg p-2.5 focus:ring-2 focus:ring-rose-500 focus:border-rose-500"
                         placeholder="1"
                         required
                       />
+                      <p className="text-[11px] text-gray-500 mt-1">
+                        Padrão empresa: Série {modelo === '65' ? empresaSeries.nfce : empresaSeries.nfe}
+                      </p>
                     </div>
 
                     <div>
@@ -270,6 +329,7 @@ const ModalInutilizarNFe = ({
                       <input
                         type="number"
                         min="1"
+                        max="999999999"
                         step="1"
                         value={numeroInicial}
                         onChange={handleNumeroInicialChange}
@@ -301,6 +361,7 @@ const ModalInutilizarNFe = ({
                       <input
                         type="number"
                         min={numeroInicial || '1'}
+                        max="999999999"
                         step="1"
                         value={numeroFinal}
                         onChange={handleNumeroFinalChange}

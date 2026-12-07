@@ -468,25 +468,28 @@ def test_list_orders_calls_v202309_search_normalizes_and_detects_duplicates():
     req_kwargs = mock_req.call_args.kwargs
     assert req_kwargs["method"] == "POST"
     assert req_kwargs["url"].endswith("/order/202309/orders/search")
-    assert req_kwargs["params"]["page_size"] == 50
+    assert req_kwargs["params"]["page_size"] == 100
+    assert req_kwargs["params"]["sort_field"] == "create_time"
+    assert req_kwargs["params"]["sort_order"] == "DESC"
 
     assert result["total_count"] == 3
     items = result["items"]
-    assert items[0]["id"] == "TT-100"
-    assert items[0]["order_id"] == "TT-100"
-    assert items[0]["payment_amount"] == 149.90
-    assert items[0]["total_amount"] == 149.90
-    assert items[0]["order_status"] == "AWAITING_SHIPMENT"
-    assert items[0]["create_time"] == datetime.fromtimestamp(1700000000, tz=timezone.utc).isoformat()
+    # Padrão: mais recentes primeiro (TT-200: 2026-11-20, TT-300: 1700000500, TT-100: 1700000000)
+    assert items[0]["id"] == "TT-200"
+    assert items[0]["create_time"] == "2026-11-20T10:00:00Z"
     assert items[0]["ja_importado"] is True
 
-    assert items[1]["id"] == "TT-200"
-    assert items[1]["create_time"] == "2026-11-20T10:00:00Z"
-    assert items[1]["ja_importado"] is True
+    assert items[1]["id"] == "TT-300"
+    assert items[1]["payment_amount"] == 55.50
+    assert items[1]["ja_importado"] is False
 
-    assert items[2]["id"] == "TT-300"
-    assert items[2]["payment_amount"] == 55.50
-    assert items[2]["ja_importado"] is False
+    assert items[2]["id"] == "TT-100"
+    assert items[2]["order_id"] == "TT-100"
+    assert items[2]["payment_amount"] == 149.90
+    assert items[2]["total_amount"] == 149.90
+    assert items[2]["order_status"] == "AWAITING_SHIPMENT"
+    assert items[2]["create_time"] == datetime.fromtimestamp(1700000000, tz=timezone.utc).isoformat()
+    assert items[2]["ja_importado"] is True
 
     status_filter = next(f for f in result["extra"]["available_filters"] if f["value"] == "order_status")
     status_values = {opt["value"] for opt in status_filter["options"]}
@@ -692,12 +695,30 @@ def _make_endpoint_test_client(mock_db, user_empresa_id=1):
         from httpx import ASGITransport, AsyncClient
 
         class _CompatClient:
+            def get(self, url, **kwargs):
+                async def _call():
+                    async with AsyncClient(
+                        transport=ASGITransport(app=app), base_url="http://testserver"
+                    ) as ac:
+                        return await ac.get(url, **kwargs)
+
+                return asyncio.run(_call())
+
             def post(self, url, **kwargs):
                 async def _call():
                     async with AsyncClient(
                         transport=ASGITransport(app=app), base_url="http://testserver"
                     ) as ac:
                         return await ac.post(url, **kwargs)
+
+                return asyncio.run(_call())
+
+            def delete(self, url, **kwargs):
+                async def _call():
+                    async with AsyncClient(
+                        transport=ASGITransport(app=app), base_url="http://testserver"
+                    ) as ac:
+                        return await ac.delete(url, **kwargs)
 
                 return asyncio.run(_call())
 
@@ -842,3 +863,864 @@ def test_endpoint_tiktok_teste_conexao_validation_and_live_check():
     assert "Simulada" not in body_live["message"]
     assert len(body_live["shops"]) == 1
     assert body_live["shops"][0]["id"] == "shop_live"
+
+
+def test_pedido_model_has_tiktok_invoice_columns():
+    cols = models.Pedido.__table__.columns
+    for col_name in ("tiktok_package_id", "tiktok_xml_enviado"):
+        assert col_name in cols, f"Coluna ausente em Pedido: {col_name}"
+        assert cols[col_name].info.get("tab") == "Integrações"
+        assert cols[col_name].info.get("sub_tab") == "Tiktok Shop"
+
+    assert cols["tiktok_package_id"].nullable is True
+    assert cols["tiktok_xml_enviado"].default.arg is False
+
+
+def test_tiktok_configuracao_schema_masks_secrets():
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+    cfg = schemas.TiktokConfiguracao(
+        id=1,
+        id_empresa=1,
+        app_key="key_123",
+        app_secret="sec",
+        access_token="tok",
+        refresh_token="ref",
+        criado_em=now,
+    )
+    dumped = cfg.model_dump()
+    assert dumped["app_secret"] == "********"
+    assert dumped["access_token"] == "********"
+    assert dumped["refresh_token"] == "********"
+
+    cfg_none = schemas.TiktokConfiguracao(
+        id=2,
+        id_empresa=1,
+        app_key="key_123",
+        app_secret="",
+        access_token=None,
+        refresh_token=None,
+        criado_em=now,
+    )
+    dumped_none = cfg_none.model_dump()
+    assert dumped_none["app_secret"] is None
+    assert dumped_none["access_token"] is None
+    assert dumped_none["refresh_token"] is None
+
+
+def test_pedido_schema_exposes_tiktok_fields():
+    expected = (
+        "tiktok_order_id",
+        "tiktok_package_id",
+        "tiktok_order_status",
+        "tiktok_xml_enviado",
+        "tiktok_historico",
+    )
+    for field_name in expected:
+        assert field_name in schemas.PedidoBase.model_fields, f"Ausente em PedidoBase: {field_name}"
+        assert field_name in schemas.PedidoUpdate.model_fields, f"Ausente em PedidoUpdate: {field_name}"
+        assert field_name in schemas.Pedido.model_fields, f"Ausente em Pedido: {field_name}"
+
+
+def test_import_order_sets_volumes_and_package_id():
+    cfg = _make_config(
+        shop_cipher="cipher_1",
+        vendedor_padrao_id=5,
+        situacao_pedido_inicial="orcamento",
+    )
+    db = MagicMock()
+
+    cfg_query = MagicMock()
+    cfg_query.filter.return_value.first.return_value = cfg
+
+    dup_pedido_query = MagicMock()
+    dup_pedido_query.filter.return_value.first.return_value = None
+
+    prod_query = MagicMock()
+    prod_query.filter.return_value.first.return_value = None
+
+    db.query.side_effect = [cfg_query, dup_pedido_query, prod_query]
+
+    def _refresh_side_effect(obj):
+        if getattr(obj, "id", None) is None:
+            obj.id = 101
+        if isinstance(obj, models.Cadastro):
+            obj.id_sequencial = 12
+        if isinstance(obj, models.Produto):
+            obj.id_sequencial = 34
+
+    db.refresh.side_effect = _refresh_side_effect
+
+    svc = TiktokService(db, id_empresa=1)
+
+    detail_resp = MagicMock()
+    detail_resp.status_code = 200
+    detail_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "orders": [
+                {
+                    "id": "TT-PKG-1",
+                    "status": "AWAITING_SHIPMENT",
+                    "packages": [{"id": "PKG_999"}],
+                    "line_items": [
+                        {
+                            "seller_sku": "SKU-PKG-1",
+                            "product_name": "Produto Teste",
+                            "sale_price": "50.00",
+                        }
+                    ],
+                    "payment": {"total_amount": "50.00", "shipping_fee": "0.00"},
+                    "recipient_address": {
+                        "postal_code": "01001-000",
+                        "address_line1": "Rua Teste, 1",
+                        "region_info": [
+                            {"address_level_name": "STATE", "address_name": "SP"},
+                            {"address_level_name": "CITY", "address_name": "São Paulo"},
+                        ],
+                    },
+                }
+            ]
+        },
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=detail_resp):
+        pedido, _ = svc.import_order("TT-PKG-1")
+
+    assert pedido.volumes_quantidade == 1
+    assert pedido.tiktok_package_id == "PKG_999"
+
+
+def test_list_orders_requests_desc_create_time_and_paginates_cursor():
+    cfg = _make_config(shop_cipher="cipher_1", filtros_padrao=None)
+    db = MagicMock()
+    cfg_query = MagicMock()
+    cfg_query.filter.return_value.first.return_value = cfg
+    dup_query = MagicMock()
+    dup_query.filter.return_value.all.return_value = []
+    db.query.side_effect = [cfg_query, dup_query]
+
+    svc = TiktokService(db, id_empresa=1)
+
+    page1_resp = MagicMock()
+    page1_resp.status_code = 200
+    page1_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "next_page_token": "cursor_page_2",
+            "orders": [
+                {
+                    "id": "TT-OLD",
+                    "status": "COMPLETED",
+                    "create_time": 1700000000,
+                    "payment": {"total_amount": "40.00"},
+                    "packages": [{"id": "PKG_1"}],
+                },
+                {
+                    "id": "TT-MID",
+                    "status": "IN_TRANSIT",
+                    "create_time": 1700000500,
+                    "payment": {"total_amount": "60.00"},
+                },
+            ],
+        },
+    }
+
+    page2_resp = MagicMock()
+    page2_resp.status_code = 200
+    page2_resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "orders": [
+                {
+                    "id": "TT-NEW",
+                    "status": "AWAITING_SHIPMENT",
+                    "create_time": 1700001000,
+                    "payment": {"total_amount": "90.00"},
+                    "packages": [{"id": "PKG_3"}],
+                },
+            ],
+        },
+    }
+
+    with patch(
+        "app.core.service.tiktok_service.requests.request",
+        side_effect=[page1_resp, page2_resp],
+    ) as mock_req:
+        result = svc.list_orders(limit=10, offset=0)
+
+    assert mock_req.call_count == 2
+    first_params = mock_req.call_args_list[0].kwargs["params"]
+    second_params = mock_req.call_args_list[1].kwargs["params"]
+
+    assert first_params["page_size"] == 100
+    assert first_params["sort_field"] == "create_time"
+    assert first_params["sort_order"] == "DESC"
+    assert "page_token" not in first_params
+
+    assert second_params["page_size"] == 100
+    assert second_params["sort_field"] == "create_time"
+    assert second_params["sort_order"] == "DESC"
+    assert second_params["page_token"] == "cursor_page_2"
+
+    assert result["total_count"] == 3
+    assert [item["id"] for item in result["items"]] == ["TT-NEW", "TT-MID", "TT-OLD"]
+    assert result["items"][0]["package_id"] == "PKG_3"
+    assert result["items"][1]["package_id"] is None
+
+
+def test_list_orders_filters_date_range_search_term_and_boolean():
+    raw_orders = [
+        {
+            "id": "TT-1",
+            "status": "AWAITING_SHIPMENT",
+            "create_time": "2026-12-01T10:00:00Z",
+            "payment": {"total_amount": "150.00"},
+            "payment_method_name": "PIX",
+            "buyer_email": "maria@example.com",
+            "recipient_address": {"name": "Maria Silva"},
+        },
+        {
+            "id": "TT-2",
+            "status": "COMPLETED",
+            "create_time": "2026-12-03T14:30:00Z",
+            "payment": {"total_amount": "300.00"},
+            "payment_method_name": "Credit Card",
+            "buyer_email": "joao@example.com",
+            "recipient_address": {"name": "João Souza"},
+        },
+        {
+            "id": "TT-3",
+            "status": "AWAITING_SHIPMENT",
+            "create_time": "2026-12-05T23:50:00Z",
+            "payment": {"total_amount": "80.00"},
+            "payment_method_name": "Boleto",
+            "buyer_email": "ana@example.com",
+            "recipient_address": {"name": "Ana Costa"},
+        },
+        {
+            "id": "TT-4",
+            "status": "CANCELLED",
+            "create_time": "2026-12-06T00:10:00Z",
+            "payment": {"total_amount": "500.00"},
+            "payment_method_name": "PIX",
+            "buyer_email": "carlos@example.com",
+            "recipient_address": {"name": "Carlos Lima"},
+        },
+    ]
+
+    def _run_list(**kwargs):
+        cfg = _make_config(shop_cipher="cipher_1", filtros_padrao=None)
+        db = MagicMock()
+        cfg_query = MagicMock()
+        cfg_query.filter.return_value.first.return_value = cfg
+        dup_query = MagicMock()
+        dup_query.filter.return_value.all.return_value = [
+            SimpleNamespace(tiktok_order_id="TT-1", observacao=None),
+        ]
+        db.query.side_effect = [cfg_query, dup_query]
+        svc = TiktokService(db, id_empresa=1)
+
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"code": 0, "data": {"orders": raw_orders}}
+        with patch("app.core.service.tiktok_service.requests.request", return_value=resp) as mock_req:
+            res = svc.list_orders(**kwargs)
+        return res, mock_req
+
+    # 1) search_term por order_id, buyer_email, order_status, payment_method, nome do comprador
+    res_email, _ = _run_list(search_term="MARIA")
+    assert [i["id"] for i in res_email["items"]] == ["TT-1"]
+
+    res_id, _ = _run_list(search_term="tt-2")
+    assert [i["id"] for i in res_id["items"]] == ["TT-2"]
+
+    res_pm, _ = _run_list(search_term="credit")
+    assert [i["id"] for i in res_pm["items"]] == ["TT-2"]
+
+    res_status_term, _ = _run_list(search_term="cancelled")
+    assert [i["id"] for i in res_status_term["items"]] == ["TT-4"]
+
+    res_name, _ = _run_list(search_term="joão")
+    assert [i["id"] for i in res_name["items"]] == ["TT-2"]
+
+    # 2) Intervalo de datas gte/lte em create_time (também repassado no body)
+    date_filters = json.dumps([
+        {"field": "create_time", "operator": "gte", "value": "2026-12-01"},
+        {"field": "create_time", "operator": "lte", "value": "2026-12-05 23:59:59"},
+    ])
+    res_dates, mock_dates = _run_list(filters=date_filters)
+    sent_body = json.loads(mock_dates.call_args.kwargs["data"].decode("utf-8"))
+    assert "create_time_ge" in sent_body
+    assert "create_time_lt" in sent_body
+    assert [i["id"] for i in res_dates["items"]] == ["TT-3", "TT-2", "TT-1"]
+
+    # 3) order_status equals (single -> vai no body) e lista
+    res_st_single, mock_st = _run_list(
+        filters=[{"field": "order_status", "operator": "equals", "value": "COMPLETED"}]
+    )
+    sent_st_body = json.loads(mock_st.call_args.kwargs["data"].decode("utf-8"))
+    assert sent_st_body["order_status"] == "COMPLETED"
+    assert [i["id"] for i in res_st_single["items"]] == ["TT-2"]
+
+    res_st_list, _ = _run_list(
+        filters=[{"field": "order_status", "operator": "equals", "value": ["AWAITING_SHIPMENT", "COMPLETED"]}]
+    )
+    assert [i["id"] for i in res_st_list["items"]] == ["TT-3", "TT-2", "TT-1"]
+
+    # 4) ja_importado booleano ("true"/"false"/True/False)
+    for true_val in ("true", True):
+        res_imp, _ = _run_list(filters=[{"field": "ja_importado", "operator": "equals", "value": true_val}])
+        assert [i["id"] for i in res_imp["items"]] == ["TT-1"]
+
+    for false_val in ("false", False):
+        res_nimp, _ = _run_list(filters=[{"field": "ja_importado", "operator": "equals", "value": false_val}])
+        assert [i["id"] for i in res_nimp["items"]] == ["TT-4", "TT-3", "TT-2"]
+
+    # 5) Ordenação explícita por payment_amount asc/desc e create_time asc
+    res_amt_asc, _ = _run_list(sort_by="payment_amount", sort_order="asc")
+    assert [i["id"] for i in res_amt_asc["items"]] == ["TT-3", "TT-1", "TT-2", "TT-4"]
+
+    res_amt_desc, _ = _run_list(sort_by="payment_amount", sort_order="desc")
+    assert [i["id"] for i in res_amt_desc["items"]] == ["TT-4", "TT-2", "TT-1", "TT-3"]
+
+    res_ct_asc, _ = _run_list(sort_by="create_time", sort_order="asc")
+    assert [i["id"] for i in res_ct_asc["items"]] == ["TT-1", "TT-2", "TT-3", "TT-4"]
+
+
+def test_endpoint_tiktok_pedidos_preserves_403_and_passes_sort_params():
+    db = _make_mock_db(_make_config(access_token="tok_ok"))
+    client = _make_endpoint_test_client(db)
+
+    # 1) HTTPException(403) deve ser preservada (não convertida em 400)
+    with patch(
+        "app.api.v1.endpoints.tiktok.TiktokService.list_orders",
+        side_effect=HTTPException(status_code=403, detail="Token TikTok não autorizado"),
+    ):
+        resp_403 = client.get("/tiktok/pedidos")
+    assert resp_403.status_code == 403
+
+    # 2) Repasse de sort_by, sort_order e search_term para list_orders
+    with patch(
+        "app.api.v1.endpoints.tiktok.TiktokService.list_orders",
+        return_value={"items": [], "total_count": 0, "extra": {}},
+    ) as mock_list:
+        resp_ok = client.get(
+            "/tiktok/pedidos",
+            params={
+                "skip": 5,
+                "limit": 20,
+                "sort_by": "payment_amount",
+                "sort_order": "asc",
+                "search_term": "PIX",
+            },
+        )
+    assert resp_ok.status_code == 200
+    mock_list.assert_called_once_with(
+        limit=20,
+        offset=5,
+        filters=None,
+        sort_by="payment_amount",
+        sort_order="asc",
+        search_term="PIX",
+    )
+
+    # 3) Metadados de tiktok_pedidos com select em order_status e ja_importado
+    from app.api.v1.endpoints.metadata import get_model_metadata
+
+    meta = get_model_metadata("tiktok_pedidos", current_user=SimpleNamespace(id=1, id_empresa=1))
+    fields_by_name = {f.name: f for f in meta.fields}
+
+    assert fields_by_name["order_status"].type == "select"
+    expected_statuses = {
+        "UNPAID",
+        "ON_HOLD",
+        "AWAITING_SHIPMENT",
+        "PARTIALLY_SHIPPING",
+        "AWAITING_COLLECTION",
+        "IN_TRANSIT",
+        "DELIVERED",
+        "COMPLETED",
+        "CANCELLED",
+    }
+    assert {opt["value"] for opt in fields_by_name["order_status"].options} == expected_statuses
+
+    assert fields_by_name["ja_importado"].type == "select"
+    assert fields_by_name["ja_importado"].options == [
+        {"label": "Importado", "value": "true"},
+        {"label": "Não Importado", "value": "false"},
+    ]
+
+
+def test_disconnect_clears_tokens_and_shop_fields():
+    cfg = _make_config(
+        access_token="tok_123",
+        refresh_token="ref_456",
+        shop_id="shop_789",
+        shop_cipher="cipher_abc",
+        seller_name="Loja Ativa",
+        access_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        refresh_token_expires_at=datetime.now(timezone.utc) + timedelta(days=10),
+    )
+    db = _make_mock_db(cfg)
+    svc = TiktokService(db, id_empresa=1)
+
+    res = svc.disconnect()
+
+    assert res is True
+    assert cfg.access_token is None
+    assert cfg.refresh_token is None
+    assert cfg.shop_id is None
+    assert cfg.shop_cipher is None
+    assert cfg.seller_name is None
+    assert cfg.access_token_expires_at is None
+    assert cfg.refresh_token_expires_at is None
+    db.commit.assert_called_once()
+
+
+def test_endpoint_tiktok_disconnect():
+    cfg = _make_config(
+        access_token="tok_ep",
+        refresh_token="ref_ep",
+        shop_id="shop_ep",
+        shop_cipher="cipher_ep",
+        seller_name="Loja EP",
+    )
+    db = _make_mock_db(cfg)
+    client = _make_endpoint_test_client(db, user_empresa_id=1)
+
+    resp = client.delete("/tiktok/connection")
+
+    assert resp.status_code == 200
+    assert cfg.access_token is None
+    assert cfg.refresh_token is None
+    assert cfg.shop_id is None
+    assert cfg.shop_cipher is None
+    assert cfg.seller_name is None
+    assert cfg.access_token_expires_at is None
+    assert cfg.refresh_token_expires_at is None
+    db.commit.assert_called_once()
+
+
+def test_endpoint_tiktok_auth_rejects_mismatched_state():
+    cfg = _make_config()
+    db = _make_mock_db(cfg)
+    client = _make_endpoint_test_client(db, user_empresa_id=10)
+
+    for bad_state in ("99", "tampered_non_numeric", "10_extra"):
+        with patch("app.api.v1.endpoints.tiktok.TiktokService.authenticate") as mock_auth:
+            resp = client.post(
+                "/tiktok/auth",
+                json={"code": "auth_code_123", "state": bad_state},
+            )
+
+        assert resp.status_code == 400, f"Expected 400 for state={bad_state!r}, got {resp.status_code}"
+        mock_auth.assert_not_called()
+
+
+def test_list_orders_supports_comma_separated_dropdown_filters_and_numeric_range_guard():
+    raw_orders = [
+        {
+            "id": "TT-1",
+            "status": "AWAITING_SHIPMENT",
+            "create_time": "2026-12-01T10:00:00Z",
+            "payment": {"total_amount": "150.00"},
+        },
+        {
+            "id": "TT-2",
+            "status": "COMPLETED",
+            "create_time": "2026-12-03T14:30:00Z",
+            "payment": {"total_amount": "300.00"},
+        },
+        {
+            "id": "TT-3",
+            "status": "CANCELLED",
+            "create_time": "2026-12-05T23:50:00Z",
+            "payment": {"total_amount": "80.00"},
+        },
+    ]
+
+    def _run(filters=None, api_orders=raw_orders):
+        cfg = _make_config(shop_cipher="cipher_1", filtros_padrao=None)
+        db = MagicMock()
+        cfg_query = MagicMock()
+        cfg_query.filter.return_value.first.return_value = cfg
+        dup_query = MagicMock()
+        dup_query.filter.return_value.all.return_value = [
+            SimpleNamespace(tiktok_order_id="TT-1", observacao=None),
+        ]
+        db.query.side_effect = [cfg_query, dup_query]
+        svc = TiktokService(db, id_empresa=1)
+
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"code": 0, "data": {"orders": api_orders}}
+        with patch("app.core.service.tiktok_service.requests.request", return_value=resp) as mock_req:
+            res = svc.list_orders(filters=filters)
+        return res, mock_req
+
+    # 1) Multi-select __dropdown__ envia valores separados por vírgula
+    res_status, mock_status = _run(
+        filters=[{"field": "order_status", "operator": "equals", "value": "AWAITING_SHIPMENT,COMPLETED"}]
+    )
+    sent_body = json.loads(mock_status.call_args.kwargs["data"].decode("utf-8"))
+    assert "order_status" not in sent_body
+    assert [i["id"] for i in res_status["items"]] == ["TT-2", "TT-1"]
+
+    # 2) Comma-separated ja_importado "true,false" retorna importados e não importados
+    res_imp_both, _ = _run(
+        filters=[{"field": "ja_importado", "operator": "equals", "value": "true,false"}]
+    )
+    assert [i["id"] for i in res_imp_both["items"]] == ["TT-3", "TT-2", "TT-1"]
+
+    # 3) Comma-separated neq / in também funciona
+    res_neq, _ = _run(
+        filters=[{"field": "order_status", "operator": "neq", "value": "AWAITING_SHIPMENT,CANCELLED"}]
+    )
+    assert [i["id"] for i in res_neq["items"]] == ["TT-2"]
+
+    # 4) Operador numérico (gte/lte/gt/lt) em campo não numérico retorna False (sem fallback para ==)
+    assert TiktokService._matches_single_filter(
+        {"order_status": "COMPLETED"},
+        {"field": "order_status", "operator": "gte", "value": "COMPLETED"},
+    ) is False
+
+    # 5) data["orders"] == None não lança TypeError
+    res_null, _ = _run(api_orders=None)
+    assert res_null["items"] == []
+    assert res_null["total_count"] == 0
+
+
+def test_upload_xml_posts_base64_to_fulfillment_202502_and_resolves_package_id():
+    import base64
+
+    xml_sample = "<nfeProc><NFe><infNFe>teste</infNFe></NFe></nfeProc>"
+    expected_xml = '<?xml version="1.0" encoding="UTF-8"?>' + xml_sample
+    expected_b64 = base64.b64encode(expected_xml.encode("utf-8")).decode("ascii")
+
+    # Cenário 1: package_id ausente no pedido -> consulta GET /order/202309/orders?ids=...
+    # extrai packages[0].id, salva em pedido.tiktok_package_id, envia POST /fulfillment/202502/invoice/upload
+    cfg1 = _make_config(shop_cipher="cipher_1")
+    pedido1 = SimpleNamespace(
+        id=1,
+        id_empresa=1,
+        tiktok_order_id="TT-XML-1",
+        tiktok_package_id=None,
+        tiktok_xml_enviado=False,
+        tiktok_historico=[],
+    )
+    db1 = MagicMock()
+    cfg_q1 = MagicMock()
+    cfg_q1.filter.return_value.first.return_value = cfg1
+    ped_q1 = MagicMock()
+    ped_q1.filter.return_value.first.return_value = pedido1
+    db1.query.side_effect = [cfg_q1, ped_q1]
+
+    svc1 = TiktokService(db1, id_empresa=1)
+
+    order_detail_resp = MagicMock()
+    order_detail_resp.status_code = 200
+    order_detail_resp.json.return_value = {
+        "code": 0,
+        "data": {"orders": [{"id": "TT-XML-1", "packages": [{"id": "PKG_RESOLVED_1"}]}]},
+    }
+    upload_ok_resp = MagicMock()
+    upload_ok_resp.status_code = 200
+    upload_ok_resp.json.return_value = {"code": 0, "data": {}}
+
+    with patch(
+        "app.core.service.tiktok_service.requests.request",
+        side_effect=[order_detail_resp, upload_ok_resp],
+    ) as mock_req1:
+        res1 = svc1.upload_xml("TT-XML-1", xml_sample, chave_acesso="35260000000000000000", numero_nf="123")
+
+    assert res1["status"] == "success"
+    assert pedido1.tiktok_package_id == "PKG_RESOLVED_1"
+    assert pedido1.tiktok_xml_enviado is True
+    assert len(pedido1.tiktok_historico) == 1
+    assert pedido1.tiktok_historico[0]["evento"] == "ENVIO_XML"
+    db1.commit.assert_called()
+
+    assert mock_req1.call_count == 2
+    get_call = mock_req1.call_args_list[0].kwargs
+    assert get_call["method"] == "GET"
+    assert get_call["url"].endswith("/order/202309/orders")
+    assert get_call["params"]["ids"] == "TT-XML-1"
+
+    post_call = mock_req1.call_args_list[1].kwargs
+    assert post_call["method"] == "POST"
+    assert post_call["url"].endswith("/fulfillment/202502/invoice/upload")
+    sent_body = json.loads(post_call["data"].decode("utf-8"))
+    assert sent_body == {
+        "invoices": [
+            {
+                "package_id": "PKG_RESOLVED_1",
+                "order_ids": ["TT-XML-1"],
+                "file_type": "XML",
+                "file": expected_b64,
+            }
+        ]
+    }
+
+    # Cenário 2: data.errors contém código 10007014 -> sucesso idempotente
+    cfg2 = _make_config(shop_cipher="cipher_1")
+    pedido2 = SimpleNamespace(
+        id=2,
+        id_empresa=1,
+        tiktok_order_id="TT-XML-2",
+        tiktok_package_id="PKG_EXIST_2",
+        tiktok_xml_enviado=False,
+        tiktok_historico=[],
+    )
+    db2 = MagicMock()
+    cfg_q2 = MagicMock()
+    cfg_q2.filter.return_value.first.return_value = cfg2
+    ped_q2 = MagicMock()
+    ped_q2.filter.return_value.first.return_value = pedido2
+    db2.query.side_effect = [cfg_q2, ped_q2]
+
+    svc2 = TiktokService(db2, id_empresa=1)
+    upload_idemp_resp = MagicMock()
+    upload_idemp_resp.status_code = 200
+    upload_idemp_resp.json.return_value = {
+        "code": 0,
+        "data": {"errors": [{"code": 10007014, "message": "Invoice already uploaded"}]},
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=upload_idemp_resp):
+        res2 = svc2.upload_xml("TT-XML-2", xml_sample)
+
+    assert res2["status"] == "success"
+    assert pedido2.tiktok_xml_enviado is True
+    assert len(pedido2.tiktok_historico) == 1
+
+    # Cenário 3: data.errors contém outro erro (21001028) -> status error sem marcar enviado
+    cfg3 = _make_config(shop_cipher="cipher_1")
+    pedido3 = SimpleNamespace(
+        id=3,
+        id_empresa=1,
+        tiktok_order_id="TT-XML-3",
+        tiktok_package_id="PKG_EXIST_3",
+        tiktok_xml_enviado=False,
+        tiktok_historico=[],
+    )
+    db3 = MagicMock()
+    cfg_q3 = MagicMock()
+    cfg_q3.filter.return_value.first.return_value = cfg3
+    ped_q3 = MagicMock()
+    ped_q3.filter.return_value.first.return_value = pedido3
+    db3.query.side_effect = [cfg_q3, ped_q3]
+
+    svc3 = TiktokService(db3, id_empresa=1)
+    upload_err_resp = MagicMock()
+    upload_err_resp.status_code = 200
+    upload_err_resp.json.return_value = {
+        "code": 0,
+        "data": {"errors": [{"code": 21001028, "message": "Invalid XML format"}]},
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=upload_err_resp):
+        res3 = svc3.upload_xml("TT-XML-3", xml_sample)
+
+    assert res3["status"] == "error"
+    assert "21001028" in res3["message"] or "Invalid XML format" in res3["message"]
+    assert pedido3.tiktok_xml_enviado is False
+
+    # Cenário 4: pedido sem packages -> status error descritivo
+    cfg4 = _make_config(shop_cipher="cipher_1")
+    pedido4 = SimpleNamespace(
+        id=4,
+        id_empresa=1,
+        tiktok_order_id="TT-XML-4",
+        tiktok_package_id=None,
+        tiktok_xml_enviado=False,
+        tiktok_historico=[],
+    )
+    db4 = MagicMock()
+    cfg_q4 = MagicMock()
+    cfg_q4.filter.return_value.first.return_value = cfg4
+    ped_q4 = MagicMock()
+    ped_q4.filter.return_value.first.return_value = pedido4
+    db4.query.side_effect = [cfg_q4, ped_q4]
+
+    svc4 = TiktokService(db4, id_empresa=1)
+    no_pkg_resp = MagicMock()
+    no_pkg_resp.status_code = 200
+    no_pkg_resp.json.return_value = {
+        "code": 0,
+        "data": {"orders": [{"id": "TT-XML-4", "packages": []}]},
+    }
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=no_pkg_resp):
+        res4 = svc4.upload_xml("TT-XML-4", xml_sample)
+
+    assert res4["status"] == "error"
+    assert "package" in res4["message"].lower()
+    assert pedido4.tiktok_xml_enviado is False
+
+
+def test_endpoint_tiktok_enviar_xml():
+    # 1) Pedido não encontrado -> 404
+    db_404 = MagicMock()
+    q_404 = MagicMock()
+    q_404.filter.return_value.first.return_value = None
+    db_404.query.return_value = q_404
+    client_404 = _make_endpoint_test_client(db_404)
+    resp_404 = client_404.post("/tiktok/pedidos/999/enviar-xml")
+    assert resp_404.status_code == 404
+
+    # 2) Pedido sem tiktok_order_id -> 400
+    ped_no_tid = SimpleNamespace(
+        id=10,
+        id_sequencial=10,
+        id_empresa=1,
+        tiktok_order_id=None,
+        observacao="Pedido comum",
+        xml_autorizado="<NFe/>",
+    )
+    db_no_tid = MagicMock()
+    q_no_tid = MagicMock()
+    q_no_tid.filter.return_value.first.return_value = ped_no_tid
+    db_no_tid.query.return_value = q_no_tid
+    client_no_tid = _make_endpoint_test_client(db_no_tid)
+    resp_no_tid = client_no_tid.post("/tiktok/pedidos/10/enviar-xml")
+    assert resp_no_tid.status_code == 400
+
+    # 3) Pedido sem xml_autorizado -> 400
+    ped_no_xml = SimpleNamespace(
+        id=11,
+        id_sequencial=11,
+        id_empresa=1,
+        tiktok_order_id="TT-11",
+        observacao="",
+        xml_autorizado=None,
+    )
+    db_no_xml = MagicMock()
+    q_no_xml = MagicMock()
+    q_no_xml.filter.return_value.first.return_value = ped_no_xml
+    db_no_xml.query.return_value = q_no_xml
+    client_no_xml = _make_endpoint_test_client(db_no_xml)
+    resp_no_xml = client_no_xml.post("/tiktok/pedidos/11/enviar-xml")
+    assert resp_no_xml.status_code == 400
+
+    # 4) Sucesso usando fallback de observacao e chamando upload_xml
+    cfg_ok = _make_config()
+    ped_ok = SimpleNamespace(
+        id=12,
+        id_sequencial=12,
+        id_empresa=1,
+        tiktok_order_id=None,
+        tiktok_package_id="PKG_12",
+        observacao="Importado. ID Tiktok: TT-FALLBACK-12",
+        xml_autorizado="<NFe>ok</NFe>",
+        chave_acesso="35261111111111111111",
+        numero_nf="1012",
+    )
+    db_ok = MagicMock()
+    ped_q_ok = MagicMock()
+    ped_q_ok.filter.return_value.first.return_value = ped_ok
+    cfg_q_ok = MagicMock()
+    cfg_q_ok.filter.return_value.first.return_value = cfg_ok
+    db_ok.query.side_effect = [ped_q_ok, cfg_q_ok]
+
+    client_ok = _make_endpoint_test_client(db_ok)
+    with patch(
+        "app.api.v1.endpoints.tiktok.TiktokService.upload_xml",
+        return_value={"status": "success", "message": "XML transmitido!"},
+    ) as mock_upload:
+        resp_ok = client_ok.post("/tiktok/pedidos/12/enviar-xml")
+
+    assert resp_ok.status_code == 200
+    body_ok = resp_ok.json()
+    assert body_ok["success"] is True
+    assert ped_ok.tiktok_order_id == "TT-FALLBACK-12"
+    mock_upload.assert_called_once_with(
+        order_id="TT-FALLBACK-12",
+        xml_content="<NFe>ok</NFe>",
+        chave_acesso="35261111111111111111",
+        numero_nf="1012",
+        package_id="PKG_12",
+    )
+
+
+def test_process_webhook_invoice_status_change_topic_36():
+    cfg = _make_config(
+        id_empresa=1,
+        shop_id="shop_inv_1",
+        app_key="key_inv",
+        app_secret="sec_inv",
+    )
+    pedido = SimpleNamespace(
+        id=30,
+        id_empresa=1,
+        tiktok_order_id="TT123",
+        tiktok_order_status="AWAITING_SHIPMENT",
+        tiktok_package_id=None,
+        tiktok_xml_enviado=False,
+        tiktok_historico=[],
+    )
+
+    def _sign(raw_b):
+        return hmac.new(
+            cfg.app_secret.encode("utf-8"),
+            (cfg.app_key + raw_b.decode("utf-8")).encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+    # 1) invoice_status == SUCCESS -> tiktok_xml_enviado=True, tiktok_package_id="PKG_1"
+    payload_ok = {
+        "type": 36,
+        "tts_notification_id": "notif_inv_1",
+        "shop_id": "shop_inv_1",
+        "timestamp": 1700003000,
+        "data": {
+            "package_id": "PKG_1",
+            "order_ids": ["TT123"],
+            "invoice_status": "SUCCESS",
+            "invalid_reason": "",
+        },
+    }
+    raw_ok = json.dumps(payload_ok).encode("utf-8")
+    db1 = MagicMock()
+    cfg_q1 = MagicMock()
+    cfg_q1.filter.return_value.first.return_value = cfg
+    ped_q1 = MagicMock()
+    ped_q1.filter.return_value.first.return_value = pedido
+    db1.query.side_effect = [cfg_q1, ped_q1]
+
+    res1 = TiktokService.process_webhook(db1, raw_ok, _sign(raw_ok))
+    assert res1 == {"status": "ok", "tts_notification_id": "notif_inv_1"}
+    assert pedido.tiktok_xml_enviado is True
+    assert pedido.tiktok_package_id == "PKG_1"
+    assert len(pedido.tiktok_historico) == 1
+    assert pedido.tiktok_historico[0]["invoice_status"] == "SUCCESS"
+    assert pedido.tiktok_historico[0]["package_id"] == "PKG_1"
+    db1.commit.assert_called_once()
+
+    # 2) invoice_status == INVALID com invalid_reason == CNPJ_NOT_MATCH -> tiktok_xml_enviado=False
+    payload_inv = {
+        "type": 36,
+        "tts_notification_id": "notif_inv_2",
+        "shop_id": "shop_inv_1",
+        "timestamp": 1700003100,
+        "data": {
+            "package_id": "PKG_1",
+            "order_ids": ["TT123"],
+            "invoice_status": "INVALID",
+            "invalid_reason": "CNPJ_NOT_MATCH",
+        },
+    }
+    raw_inv = json.dumps(payload_inv).encode("utf-8")
+    db2 = MagicMock()
+    cfg_q2 = MagicMock()
+    cfg_q2.filter.return_value.first.return_value = cfg
+    ped_q2 = MagicMock()
+    ped_q2.filter.return_value.first.return_value = pedido
+    db2.query.side_effect = [cfg_q2, ped_q2]
+
+    res2 = TiktokService.process_webhook(db2, raw_inv, _sign(raw_inv))
+    assert res2 == {"status": "ok", "tts_notification_id": "notif_inv_2"}
+    assert pedido.tiktok_xml_enviado is False
+    assert len(pedido.tiktok_historico) == 2
+    assert pedido.tiktok_historico[1]["invoice_status"] == "INVALID"
+    assert pedido.tiktok_historico[1]["invalid_reason"] == "CNPJ_NOT_MATCH"
+    db2.commit.assert_called_once()

@@ -48,6 +48,7 @@ export const HUMAN_MODEL_NAMES = {
   shopee_configuracoes: 'Configuração Shopee',
   magento_pedidos: 'Magento',
   tiktok_pedidos: 'Tiktok Shop',
+  tiktok_configuracoes: 'Configuração TikTok Shop',
   atendai_configuracoes: 'AtendAI',
   email_regras: 'Regras de E-mail',
   outras_empresas_configuracoes: 'Outras Empresas',
