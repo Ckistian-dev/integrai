@@ -5,12 +5,14 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from fastapi import HTTPException
 from app.core.db import models
 from app.core.db.models import (
     CadastroTipoPessoaEnum, CadastroTipoCadastroEnum,
-    PedidoModalidadeFreteEnum, EstadoEnum
+    CadastroIndicadorIEEnum,
+    PedidoModalidadeFreteEnum, EstadoEnum,
+    FiscalPagamentoEnum,
 )
 
 import hmac
@@ -21,6 +23,11 @@ from urllib.parse import urlencode
 
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import TikTokErrorCode, LogStatus
+from app.core.service.cadastro_utils import (
+    ensure_cadastro_id_sequencial,
+    find_cadastro_by_cpf_cnpj,
+    uppercase_cadastro_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -505,6 +512,79 @@ class TiktokService:
         return None
 
     @staticmethod
+    def _is_masked_or_empty(value) -> bool:
+        if value is None:
+            return True
+        s = str(value).strip()
+        if not s:
+            return True
+        return all(ch in ("*", "x", "X") for ch in s)
+
+    @classmethod
+    def _lookup_viacep(cls, cep_digits: str) -> dict | None:
+        clean_cep = "".join(filter(str.isdigit, str(cep_digits or "")))
+        if len(clean_cep) != 8:
+            return None
+        try:
+            resp = requests.get(f"https://viacep.com.br/ws/{clean_cep}/json/", timeout=2.5)
+            if getattr(resp, "status_code", None) != 200:
+                return None
+            data = resp.json()
+            if not isinstance(data, dict) or data.get("erro"):
+                return None
+            return data
+        except Exception:
+            return None
+
+    @staticmethod
+    def _normalize_addr_cmp(text: str | None) -> str:
+        if not text:
+            return ""
+        s = str(text).strip()
+        s = re.sub(r"(\d)-(\d)", r"\1\2", s)
+        nfkd = unicodedata.normalize("NFKD", s)
+        no_accents = "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+        cleaned = re.sub(r"[^a-z0-9]+", " ", no_accents)
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    @classmethod
+    def _is_redundant_complement_part(cls, text: str, known_fields: list[str]) -> bool:
+        norm_text = cls._normalize_addr_cmp(text)
+        if not norm_text:
+            return True
+        normalized_known = sorted(
+            {cls._normalize_addr_cmp(f) for f in known_fields if f and cls._normalize_addr_cmp(f)},
+            key=len,
+            reverse=True,
+        )
+        if norm_text in normalized_known:
+            return True
+        remaining = norm_text
+        for kf in normalized_known:
+            remaining = re.sub(rf"(?<!\w){re.escape(kf)}(?!\w)", " ", remaining)
+            remaining = re.sub(r"\s+", " ", remaining).strip()
+            if not remaining:
+                return True
+        return not remaining
+
+    @classmethod
+    def _map_payment_method(cls, method_str: str | None) -> tuple[FiscalPagamentoEnum, str]:
+        if not method_str or not str(method_str).strip():
+            return FiscalPagamentoEnum.outros, "Outros"
+        raw = str(method_str).strip()
+        nfkd = unicodedata.normalize("NFKD", raw)
+        m_norm = "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
+        if "PIX" in m_norm:
+            return FiscalPagamentoEnum.pix, "PIX"
+        if "CREDIT" in m_norm or "CREDITO" in m_norm or "CCDC" in m_norm:
+            return FiscalPagamentoEnum.cartao_credito, "CARTÃO DE CRÉDITO"
+        if "DEBIT" in m_norm or "DEBITO" in m_norm:
+            return FiscalPagamentoEnum.cartao_debito, "CARTÃO DÉBITO"
+        if "BOLETO" in m_norm:
+            return FiscalPagamentoEnum.boleto_bancario, "BOLETO BANCÁRIO"
+        return FiscalPagamentoEnum.outros, raw.upper()
+
+    @staticmethod
     def _parse_number_and_complement(part: str) -> tuple[str | None, str | None]:
         s = str(part or "").strip()
         if not s:
@@ -526,19 +606,24 @@ class TiktokService:
             address = {}
 
         cep_raw = address.get("postal_code") or address.get("zipcode") or ""
-        cep = "".join(filter(str.isdigit, str(cep_raw)))[:9]
+        cep_digits = "".join(filter(str.isdigit, str(cep_raw)))
+        cep = cep_digits[:9]
         estado = cls._extract_region_field(address, "state")
         cidade = cls._extract_region_field(address, "city")
         district = cls._extract_region_field(address, "district")
+        if cls._is_masked_or_empty(cidade):
+            cidade = None
+        if cls._is_masked_or_empty(district):
+            district = None
 
-        line1 = str(address.get("address_line1") or "").strip()
-        line2 = str(address.get("address_line2") or "").strip()
-        line3 = str(address.get("address_line3") or "").strip()
-        line4 = str(address.get("address_line4") or "").strip()
-        address_detail = str(address.get("address_detail") or "").strip()
-        full_address = str(address.get("full_address") or "").strip()
+        line1 = "" if cls._is_masked_or_empty(address.get("address_line1")) else str(address.get("address_line1")).strip()
+        line2 = "" if cls._is_masked_or_empty(address.get("address_line2")) else str(address.get("address_line2")).strip()
+        line3 = "" if cls._is_masked_or_empty(address.get("address_line3")) else str(address.get("address_line3")).strip()
+        line4 = "" if cls._is_masked_or_empty(address.get("address_line4")) else str(address.get("address_line4")).strip()
+        address_detail = "" if cls._is_masked_or_empty(address.get("address_detail")) else str(address.get("address_detail")).strip()
+        full_address = "" if cls._is_masked_or_empty(address.get("full_address")) else str(address.get("full_address")).strip()
 
-        is_masked = line1.startswith("*")
+        is_masked = not line1 and bool(str(address.get("address_line1") or "").strip())
         line1_is_street = bool(line1 and cls._STREET_PREFIX_RE.match(line1))
         line2_is_street = bool(line2 and cls._STREET_PREFIX_RE.match(line2))
         line1_matches_district = bool(district and line1 and line1.lower() == district.lower())
@@ -613,7 +698,7 @@ class TiktokService:
                     if ep not in complemento_parts:
                         complemento_parts.append(ep)
         else:
-            logradouro = line1 or full_address or None
+            logradouro = line1 or None
             if line2:
                 if len(line2) > 20:
                     parsed_num, rem = cls._parse_number_and_complement(line2)
@@ -628,9 +713,106 @@ class TiktokService:
                             complemento_parts.append(rem)
                 else:
                     numero = line2
-            for extra in (line3, line4):
-                if extra and extra not in complemento_parts:
-                    complemento_parts.append(extra)
+            extra_sources = [line3, line4]
+            if address_detail and address_detail not in (line1, line2, line3, line4, full_address):
+                extra_sources.append(address_detail)
+            for extra in extra_sources:
+                if not extra:
+                    continue
+                extra_parts = [p.strip() for p in extra.split(",") if p.strip()] if "," in extra else [extra]
+                for ep in extra_parts:
+                    if ep not in complemento_parts:
+                        complemento_parts.append(ep)
+
+        # Fallback inteligente de full_address (modo offline inclusive) antes do ViaCEP
+        if full_address and (not logradouro or not bairro or not numero):
+            state_names_for_uf = [
+                name for name, uf in cls._UF_BY_STATE_NAME.items() if estado and uf == estado
+            ]
+            skip_norms = {
+                cls._normalize_addr_cmp(v)
+                for v in [cep_digits, cidade, estado, "brasil", "brazil", *state_names_for_uf]
+                if v and cls._normalize_addr_cmp(v)
+            }
+            filtered = []
+            for p in full_address.split(","):
+                p_clean = p.strip()
+                if not p_clean:
+                    continue
+                p_norm = cls._normalize_addr_cmp(p_clean)
+                if p_norm in skip_norms:
+                    continue
+                filtered.append(p_clean)
+
+            if not estado and len(filtered) >= 4:
+                last_clean = filtered[-1].strip()
+                last_norm_upper = cls._normalize_addr_cmp(last_clean).upper()
+                if len(last_clean) == 2 or last_norm_upper in cls._UF_BY_STATE_NAME:
+                    uf_cand = cls._normalize_uf(last_clean)
+                    if uf_cand:
+                        estado = uf_cand
+                        filtered.pop()
+
+            if not cidade and estado and len(filtered) >= 4:
+                cidade = filtered.pop()
+
+            if (
+                logradouro
+                and not bairro
+                and not cls._STREET_PREFIX_RE.match(logradouro)
+                and len(filtered) >= 2
+                and cls._STREET_PREFIX_RE.match(filtered[0])
+                and cls._normalize_addr_cmp(logradouro) in [cls._normalize_addr_cmp(p) for p in filtered[1:]]
+            ):
+                bairro = logradouro
+                logradouro = None
+
+            already_norms = {
+                cls._normalize_addr_cmp(v)
+                for v in [logradouro, bairro, numero]
+                if v and cls._normalize_addr_cmp(v)
+            }
+            filtered = [p for p in filtered if cls._normalize_addr_cmp(p) not in already_norms]
+
+            if not logradouro and filtered:
+                logradouro = filtered.pop(0)
+
+            if not numero and filtered:
+                for idx, part in enumerate(filtered):
+                    parsed_num, rem = cls._parse_number_and_complement(part)
+                    if parsed_num is not None:
+                        numero = parsed_num
+                        filtered.pop(idx)
+                        if rem:
+                            complemento_parts.append(rem)
+                        break
+
+            if not bairro and filtered:
+                non_comp_idx = next(
+                    (i for i, p in enumerate(filtered) if not cls._SHORT_NON_STREET_RE.match(p)),
+                    0,
+                )
+                bairro = filtered.pop(non_comp_idx)
+
+            for rem_part in filtered:
+                if rem_part not in complemento_parts:
+                    complemento_parts.append(rem_part)
+
+            if not logradouro:
+                logradouro = full_address
+
+        # ViaCEP: consultar apenas quando CEP tem 8 dígitos e falta algum campo essencial
+        if len(cep_digits) == 8 and (not logradouro or not bairro or not cidade or not estado):
+            viacep_data = cls._lookup_viacep(cep_digits)
+            if isinstance(viacep_data, dict):
+                if not logradouro and viacep_data.get("logradouro"):
+                    logradouro = str(viacep_data["logradouro"]).strip()
+                if not bairro and viacep_data.get("bairro"):
+                    bairro = str(viacep_data["bairro"]).strip()
+                if not cidade and viacep_data.get("localidade"):
+                    cidade = str(viacep_data["localidade"]).strip()
+                if not estado and viacep_data.get("uf"):
+                    estado = cls._normalize_uf(viacep_data["uf"])
 
         if not numero or not str(numero).strip():
             numero = "S/N"
@@ -647,7 +829,34 @@ class TiktokService:
                 if rem and rem not in complemento_parts:
                     complemento_parts.insert(0, rem)
 
-        complemento_raw = ", ".join(complemento_parts) if complemento_parts else None
+        state_names_known = [
+            name for name, uf in cls._UF_BY_STATE_NAME.items() if estado and uf == estado
+        ]
+        known_fields = [
+            v
+            for v in [
+                logradouro,
+                bairro,
+                numero if numero and str(numero).upper() != "S/N" else None,
+                cidade,
+                estado,
+                cep_digits,
+                *state_names_known,
+            ]
+            if v
+        ]
+        deduped_complemento = []
+        seen_comp_norms = set()
+        for ep in complemento_parts:
+            if cls._is_redundant_complement_part(ep, known_fields):
+                continue
+            ep_norm = cls._normalize_addr_cmp(ep)
+            if ep_norm in seen_comp_norms:
+                continue
+            seen_comp_norms.add(ep_norm)
+            deduped_complemento.append(ep)
+
+        complemento_raw = ", ".join(deduped_complemento) if deduped_complemento else None
         return {
             "cep": cep,
             "estado": estado,
@@ -1147,41 +1356,69 @@ class TiktokService:
                 raise HTTPException(status_code=404, detail=f"Pedido {order_id} não encontrado no TikTok Shop.")
 
             order_data = orders[0]
-            cliente_erp = self._find_or_create_customer(order_data)
+            address = order_data.get("recipient_address") or {}
+            parsed_address = self._parse_tiktok_address(address)
+            cliente_erp = self._find_or_create_customer(order_data, parsed_address=parsed_address)
 
             itens_erp = []
             produtos_criados = []
             total_calculado = 0.0
+            total_peso = 0.0
 
             line_items = order_data.get("line_items") or order_data.get("item_list") or []
+            grouped_items = []
+            group_index = {}
             for item in line_items:
                 sku = item.get("seller_sku") or item.get("sku_id") or "SKU-INDEFINIDO"
                 product_name = item.get("product_name") or "Produto Importado Tiktok"
                 sale_price = float(item.get("sale_price") or 0)
                 quantity = int(float(item.get("quantity") or 1))
+                group_key = (sku, round(sale_price, 4))
+                if group_key in group_index:
+                    grouped_items[group_index[group_key]]["quantity"] += quantity
+                else:
+                    group_index[group_key] = len(grouped_items)
+                    grouped_items.append({
+                        "sku": sku,
+                        "product_name": product_name,
+                        "sale_price": sale_price,
+                        "quantity": quantity,
+                    })
 
-                produto = self.db.query(models.Produto).filter(
-                    models.Produto.sku == sku,
-                    models.Produto.id_empresa == self.id_empresa,
-                ).first()
+            produtos_cache = {}
+            for item in grouped_items:
+                sku = item["sku"]
+                product_name = item["product_name"]
+                sale_price = item["sale_price"]
+                quantity = item["quantity"]
 
-                if not produto:
-                    produto = models.Produto(
-                        id_empresa=self.id_empresa,
-                        sku=sku,
-                        descricao=str(product_name)[:255],
-                        unidade=models.ProdutoUnidadeEnum.un,
-                        tipo_produto=models.ProdutoTipoEnum.mercadoria_revenda,
-                        origem=models.ProdutoOrigemEnum.nacional,
-                        preco=sale_price,
-                        custo=0,
-                        situacao=True,
-                    )
-                    self.db.add(produto)
-                    self.db.commit()
-                    self.db.refresh(produto)
-                    produtos_criados.append(sku)
+                if sku in produtos_cache:
+                    produto = produtos_cache[sku]
+                else:
+                    produto = self.db.query(models.Produto).filter(
+                        models.Produto.sku == sku,
+                        models.Produto.id_empresa == self.id_empresa,
+                    ).first()
 
+                    if not produto:
+                        produto = models.Produto(
+                            id_empresa=self.id_empresa,
+                            sku=sku,
+                            descricao=str(product_name)[:255],
+                            unidade=models.ProdutoUnidadeEnum.un,
+                            tipo_produto=models.ProdutoTipoEnum.mercadoria_revenda,
+                            origem=models.ProdutoOrigemEnum.nacional,
+                            preco=sale_price,
+                            custo=0,
+                            situacao=True,
+                        )
+                        self.db.add(produto)
+                        self.db.commit()
+                        self.db.refresh(produto)
+                        produtos_criados.append(sku)
+                    produtos_cache[sku] = produto
+
+                peso_unitario = float(getattr(produto, "peso", 0.0) or 0.0)
                 subtotal = round(quantity * sale_price, 2)
                 itens_erp.append({
                     "id_produto": produto.id_sequencial if produto.id_sequencial is not None else produto.id,
@@ -1190,14 +1427,28 @@ class TiktokService:
                     "quantidade": quantity,
                     "valor_unitario": sale_price,
                     "subtotal": subtotal,
+                    "peso_unitario": peso_unitario,
+                    "ipi_aliquota": 0.0,
+                    "valor_ipi": 0.0,
+                    "total_com_ipi": subtotal,
                 })
                 total_calculado += subtotal
+                total_peso += peso_unitario * quantity
 
             payment = order_data.get("payment") or order_data.get("payment_info") or {}
             shipping_amount = float(payment.get("shipping_fee") or 0)
             total_order = float(payment.get("total_amount") or total_calculado)
-            address = order_data.get("recipient_address") or {}
-            parsed_address = self._parse_tiktok_address(address)
+            raw_payment_method = (
+                order_data.get("payment_method_name")
+                or order_data.get("payment_method")
+                or order_data.get("payment_method_code")
+                or payment.get("payment_method_name")
+                or payment.get("payment_method")
+            )
+            pagamento_enum, pagamento_desc = self._map_payment_method(raw_payment_method)
+            caixa_padrao = getattr(self.config, "caixa_padrao", None)
+            ind_pag = 1 if pagamento_enum.value in ("03", "05", "14", "15") else 0
+
             tiktok_status = order_data.get("status") or order_data.get("order_status")
             packages = order_data.get("packages") or []
             package_id = str(packages[0].get("id")) if packages and isinstance(packages[0], dict) and packages[0].get("id") else None
@@ -1206,14 +1457,30 @@ class TiktokService:
                 id_empresa=self.id_empresa,
                 id_cliente=cliente_erp.id_sequencial if cliente_erp else None,
                 id_vendedor=self.config.vendedor_padrao_id,
+                id_transportadora=getattr(self.config, "transportadora_padrao_id", None),
                 situacao=self.config.situacao_pedido_inicial,
                 data_orcamento=datetime.now(),
                 data_validade=datetime.now(),
                 origem_venda="Tiktok Shop",
                 total=total_order,
+                total_desconto=total_order,
                 valor_frete=shipping_amount,
+                ipi_frete=0,
+                total_frete=round(shipping_amount, 2),
                 modalidade_frete=PedidoModalidadeFreteEnum.cif,
                 volumes_quantidade=1,
+                volumes_peso_bruto=round(total_peso, 3) if total_peso > 0 else None,
+                volumes_peso_liquido=round(total_peso, 3) if total_peso > 0 else None,
+                pagamento=pagamento_enum,
+                pagamento_descricao=pagamento_desc,
+                caixa_destino_origem=caixa_padrao,
+                pagamentos=[{
+                    "pagamento": pagamento_enum.value,
+                    "pagamento_descricao": pagamento_desc,
+                    "caixa_destino_origem": caixa_padrao or "",
+                    "valor": total_order,
+                    "ind_pag": ind_pag,
+                }],
                 endereco_cep=parsed_address["cep"],
                 endereco_logradouro=parsed_address["logradouro"],
                 endereco_numero=parsed_address["numero"],
@@ -1447,33 +1714,116 @@ class TiktokService:
                 "message": f"Falha ao enviar XML para o TikTok Shop: {str(e)}",
             }
 
-    def _find_or_create_customer(self, order_data: dict) -> models.Cadastro:
+    def _find_or_create_customer(
+        self, order_data: dict, parsed_address: dict | None = None
+    ) -> models.Cadastro:
         address = order_data.get("recipient_address") or {}
         email_raw = order_data.get("buyer_email")
         email = email_raw.strip() if isinstance(email_raw, str) and email_raw.strip() else None
         phone = address.get("phone_number") or address.get("phone")
 
-        cliente = None
-        if email:
+        buyer_user = (
+            order_data.get("buyer_nickname")
+            or order_data.get("buyer_username")
+            or order_data.get("buyer_user_name")
+        )
+        cpf_name_raw = order_data.get("cpf_name")
+        addr_name_raw = address.get("name")
+        nome_raw = cpf_name_raw or addr_name_raw or buyer_user or "CLIENTE TIKTOK"
+        nome_razao = str(nome_raw).strip().upper()[:100] or "CLIENTE TIKTOK"
+
+        cpf_name_str = str(cpf_name_raw or "").strip()
+        addr_name_str = str(addr_name_raw or "").strip()
+        if buyer_user and str(buyer_user).strip():
+            fantasia = str(buyer_user).strip().upper()[:100]
+        elif cpf_name_str and addr_name_str and addr_name_str.upper() != cpf_name_str.upper():
+            fantasia = addr_name_str.upper()[:100]
+        else:
+            fantasia = None
+
+        payment = order_data.get("payment") or {}
+        if not isinstance(payment, dict):
+            payment = {}
+        raw_doc = ""
+        for candidate in (
+            order_data.get("cpf"),
+            order_data.get("cpf_number"),
+            order_data.get("tax_id"),
+            order_data.get("buyer_tax_id"),
+            address.get("cpf"),
+            address.get("tax_id"),
+            payment.get("cpf"),
+        ):
+            if candidate and "".join(filter(str.isdigit, str(candidate))):
+                raw_doc = candidate
+                break
+        clean_doc = "".join(filter(str.isdigit, str(raw_doc)))
+        if len(clean_doc) == 14 and clean_doc != "00000000000000":
+            cpf_cnpj = clean_doc
+            tipo_pessoa = CadastroTipoPessoaEnum.juridica
+        elif len(clean_doc) == 11 and clean_doc != "00000000000":
+            cpf_cnpj = clean_doc
+            tipo_pessoa = CadastroTipoPessoaEnum.fisica
+        else:
+            cpf_cnpj = "00000000000"
+            tipo_pessoa = CadastroTipoPessoaEnum.fisica
+
+        if parsed_address is None:
+            parsed_address = self._parse_tiktok_address(address)
+
+        cliente = find_cadastro_by_cpf_cnpj(self.db, self.id_empresa, cpf_cnpj)
+
+        if not cliente and email:
             cliente = self.db.query(models.Cadastro).filter(
                 models.Cadastro.email == email,
                 models.Cadastro.id_empresa == self.id_empresa,
+                models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.cliente,
+            ).first()
+
+        if not cliente and nome_razao and nome_razao != "CLIENTE TIKTOK":
+            cliente = self.db.query(models.Cadastro).filter(
+                func.upper(models.Cadastro.nome_razao) == nome_razao,
+                models.Cadastro.id_empresa == self.id_empresa,
+                models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.cliente,
             ).first()
 
         if cliente:
+            changed = uppercase_cadastro_names(
+                cliente,
+                default_nome=nome_razao,
+                backfill_fantasia=fantasia,
+            )
+            if ensure_cadastro_id_sequencial(self.db, cliente, self.id_empresa):
+                changed = True
+            existing_digits = "".join(filter(str.isdigit, str(getattr(cliente, "cpf_cnpj", None) or "")))
+            if cpf_cnpj not in ("", "00000000000", "00000000000000") and existing_digits in ("", "00000000000", "00000000000000"):
+                cliente.tipo_pessoa = tipo_pessoa
+                cliente.cpf_cnpj = cpf_cnpj
+                changed = True
+            for addr_field in ("cep", "estado", "cidade", "bairro", "logradouro", "numero", "complemento"):
+                new_val = parsed_address.get(addr_field)
+                if not new_val:
+                    continue
+                cur_val = getattr(cliente, addr_field, None)
+                is_empty_or_masked = self._is_masked_or_empty(cur_val)
+                if addr_field == "numero" and not is_empty_or_masked:
+                    if str(cur_val).strip().upper() == "S/N" and str(new_val).strip().upper() != "S/N":
+                        is_empty_or_masked = True
+                if is_empty_or_masked:
+                    setattr(cliente, addr_field, new_val)
+                    changed = True
+            if changed:
+                self.db.commit()
             return cliente
-
-        nome_raw = address.get("name") or "CLIENTE TIKTOK"
-        nome_razao = str(nome_raw).strip().upper() or "CLIENTE TIKTOK"
-        cpf_cnpj = str(order_data.get("cpf") or address.get("cpf") or "00000000000")
-        parsed_address = self._parse_tiktok_address(address)
 
         novo_cliente = models.Cadastro(
             id_empresa=self.id_empresa,
             cpf_cnpj=cpf_cnpj,
             nome_razao=nome_razao,
+            fantasia=fantasia,
             tipo_cadastro=CadastroTipoCadastroEnum.cliente,
-            tipo_pessoa=CadastroTipoPessoaEnum.fisica,
+            tipo_pessoa=tipo_pessoa,
+            indicador_ie=CadastroIndicadorIEEnum.nao_contribuinte,
             email=email,
             telefone="".join(filter(str.isdigit, str(phone or "")))[:20],
             cep=parsed_address["cep"],

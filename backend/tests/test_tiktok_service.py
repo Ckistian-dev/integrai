@@ -1852,9 +1852,11 @@ def test_import_order_brazilian_address_real_production_cases_and_customer_field
         cfg_q.filter.return_value.first.return_value = cfg
         dup_q = MagicMock()
         dup_q.filter.return_value.first.return_value = None
+        cust_q = MagicMock()
+        cust_q.filter.return_value.first.return_value = None
         prod_q = MagicMock()
         prod_q.filter.return_value.first.return_value = None
-        db.query.side_effect = [cfg_q, dup_q, prod_q]
+        db.query.side_effect = [cfg_q, dup_q, cust_q, prod_q]
 
         added_objs = []
         db.add.side_effect = lambda obj: added_objs.append(obj)
@@ -2011,4 +2013,710 @@ def test_import_order_calls_rollback_on_unexpected_exception():
             svc.import_order("TT-ERR-1")
 
     db.rollback.assert_called_once()
+
+
+def test_tiktok_configuracao_transportadora_padrao_id_and_fk_mapping():
+    cols = models.TiktokConfiguracao.__table__.columns
+    assert "transportadora_padrao_id" in cols
+    col = cols["transportadora_padrao_id"]
+    assert col.nullable is True
+    assert col.info.get("tab") == "Preferências"
+    assert col.info.get("foreign_key_model") == "cadastros"
+    assert col.info.get("foreign_key_label_field") == "nome_razao"
+
+    assert "transportadora_padrao_id" in schemas.TiktokConfiguracaoBase.model_fields
+    assert "transportadora_padrao_id" in schemas.TiktokConfiguracaoUpdate.model_fields
+    cfg = schemas.TiktokConfiguracaoCreate(app_key="k", app_secret="s", transportadora_padrao_id=42)
+    assert cfg.transportadora_padrao_id == 42
+    cfg_upd = schemas.TiktokConfiguracaoUpdate(transportadora_padrao_id=77)
+    assert cfg_upd.transportadora_padrao_id == 77
+    assert schemas.TiktokConfiguracaoUpdate().transportadora_padrao_id is None
+
+    import ast
+    import inspect
+    from app.core.db import sync as db_sync
+    src = inspect.getsource(db_sync.run_one_time_id_sequencial_migration)
+    tree = ast.parse(src)
+    fk_tuples = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Tuple) and len(node.elts) == 3:
+            if all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
+                fk_tuples.add(tuple(e.value for e in node.elts))
+    assert ("tiktok_configuracoes", "transportadora_padrao_id", "cadastros") in fk_tuples
+
+
+def test_map_payment_method_variants():
+    from app.core.db.models import FiscalPagamentoEnum
+
+    assert TiktokService._map_payment_method("PIX") == (FiscalPagamentoEnum.pix, "PIX")
+    assert TiktokService._map_payment_method("Pix Instantâneo") == (FiscalPagamentoEnum.pix, "PIX")
+    assert TiktokService._map_payment_method("Credit Card") == (FiscalPagamentoEnum.cartao_credito, "CARTÃO DE CRÉDITO")
+    assert TiktokService._map_payment_method("Cartão de Crédito") == (FiscalPagamentoEnum.cartao_credito, "CARTÃO DE CRÉDITO")
+    assert TiktokService._map_payment_method("CCDC") == (FiscalPagamentoEnum.cartao_credito, "CARTÃO DE CRÉDITO")
+    assert TiktokService._map_payment_method("Debit Card") == (FiscalPagamentoEnum.cartao_debito, "CARTÃO DÉBITO")
+    assert TiktokService._map_payment_method("Débito") == (FiscalPagamentoEnum.cartao_debito, "CARTÃO DÉBITO")
+    assert TiktokService._map_payment_method("Boleto Bancário") == (FiscalPagamentoEnum.boleto_bancario, "BOLETO BANCÁRIO")
+    assert TiktokService._map_payment_method("tiktok_wallet") == (FiscalPagamentoEnum.outros, "TIKTOK_WALLET")
+    assert TiktokService._map_payment_method("") == (FiscalPagamentoEnum.outros, "Outros")
+    assert TiktokService._map_payment_method(None) == (FiscalPagamentoEnum.outros, "Outros")
+
+
+def test_import_order_groups_line_items_sets_zero_ipi_weights_transportadora_and_payment():
+    from app.core.db.models import FiscalPagamentoEnum
+
+    cfg = _make_config(
+        shop_cipher="cipher_1",
+        vendedor_padrao_id=5,
+        transportadora_padrao_id=88,
+        caixa_padrao="Banco Itaú",
+        situacao_pedido_inicial="orcamento",
+    )
+    prod_486 = SimpleNamespace(
+        id=10, id_sequencial=100, sku="486-3", descricao="Produto 486",
+        peso=0.250, ipi_aliquota=10.0,
+    )
+    prod_999 = SimpleNamespace(
+        id=11, id_sequencial=101, sku="999-1", descricao="Produto 999",
+        peso=0.500, ipi_aliquota=5.0,
+    )
+
+    db = MagicMock()
+    cfg_q = MagicMock()
+    cfg_q.filter.return_value.first.return_value = cfg
+    dup_q = MagicMock()
+    dup_q.filter.return_value.first.return_value = None
+    cust_q = MagicMock()
+    cust_q.filter.return_value.first.return_value = None
+    prod_q1 = MagicMock()
+    prod_q1.filter.return_value.first.return_value = prod_486
+    prod_q2 = MagicMock()
+    prod_q2.filter.return_value.first.return_value = prod_999
+
+    # 1) cfg, 2) dup pedido, 3) cadastro por nome_razao, 4) prod 486-3 (cacheado no 2o grupo), 5) prod 999-1
+    db.query.side_effect = [cfg_q, dup_q, cust_q, prod_q1, prod_q2]
+
+    def _refresh(obj):
+        if getattr(obj, "id", None) is None:
+            obj.id = 500
+        if isinstance(obj, models.Cadastro):
+            obj.id_sequencial = 55
+
+    db.refresh.side_effect = _refresh
+    svc = TiktokService(db, id_empresa=1)
+
+    order_payload = {
+        "id": "TT-GRP-1",
+        "status": "AWAITING_SHIPMENT",
+        "buyer_nickname": "comprador_top",
+        "payment_method_name": "PIX",
+        "line_items": [
+            {"seller_sku": "486-3", "product_name": "Produto 486", "sale_price": "21.99", "quantity": 1},
+            {"seller_sku": "486-3", "product_name": "Produto 486", "sale_price": "21.99", "quantity": 1},
+            {"seller_sku": "486-3", "product_name": "Produto 486", "sale_price": "19.99", "quantity": 1},
+            {"seller_sku": "486-3", "product_name": "Produto 486", "sale_price": "21.99", "quantity": 1},
+            {"seller_sku": "999-1", "product_name": "Produto 999", "sale_price": "10.00", "quantity": 2},
+            {"seller_sku": "486-3", "product_name": "Produto 486", "sale_price": "21.99", "quantity": 1},
+        ],
+        "payment": {"total_amount": "142.95", "shipping_fee": "15.00"},
+        "recipient_address": {
+            "name": "Comprador Teste",
+            "postal_code": "01310-100",
+            "address_line1": "Bela Vista",
+            "address_line2": "Avenida Paulista, 1578",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "SP"},
+                {"address_level_name": "CITY", "address_name": "São Paulo"},
+            ],
+        },
+    }
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = {"code": 0, "data": {"orders": [order_payload]}}
+
+    with patch("app.core.service.tiktok_service.requests.request", return_value=resp):
+        pedido, produtos_criados = svc.import_order("TT-GRP-1")
+
+    assert produtos_criados == []
+    assert len(pedido.itens) == 3
+    assert pedido.itens[0]["sku"] == "486-3"
+    assert pedido.itens[0]["quantidade"] == 4
+    assert pedido.itens[0]["valor_unitario"] == 21.99
+    assert pedido.itens[0]["subtotal"] == 87.96
+    assert pedido.itens[0]["ipi_aliquota"] == 0.0
+    assert pedido.itens[0]["valor_ipi"] == 0.0
+    assert pedido.itens[0]["total_com_ipi"] == 87.96
+
+    assert pedido.itens[1]["sku"] == "486-3"
+    assert pedido.itens[1]["quantidade"] == 1
+    assert pedido.itens[1]["valor_unitario"] == 19.99
+    assert pedido.itens[1]["subtotal"] == 19.99
+    assert pedido.itens[1]["ipi_aliquota"] == 0.0
+    assert pedido.itens[1]["valor_ipi"] == 0.0
+    assert pedido.itens[1]["total_com_ipi"] == 19.99
+
+    assert pedido.itens[2]["sku"] == "999-1"
+    assert pedido.itens[2]["quantidade"] == 2
+    assert pedido.itens[2]["subtotal"] == 20.00
+    assert pedido.itens[2]["ipi_aliquota"] == 0.0
+    assert pedido.itens[2]["valor_ipi"] == 0.0
+    assert pedido.itens[2]["total_com_ipi"] == 20.00
+
+    assert pedido.volumes_quantidade == 1
+    assert pedido.volumes_peso_bruto == 2.25
+    assert pedido.volumes_peso_liquido == 2.25
+    assert pedido.id_transportadora == 88
+
+    assert pedido.pagamento == FiscalPagamentoEnum.pix
+    assert pedido.pagamento_descricao == "PIX"
+    assert pedido.caixa_destino_origem == "Banco Itaú"
+    assert pedido.pagamentos == [{
+        "pagamento": "17",
+        "pagamento_descricao": "PIX",
+        "caixa_destino_origem": "Banco Itaú",
+        "valor": 142.95,
+        "ind_pag": 0,
+    }]
+    assert pedido.total_desconto == 142.95
+    assert pedido.ipi_frete == 0
+    assert pedido.total_frete == 15.0
+
+
+def test_parse_tiktok_address_full_address_viacep_and_complement_dedup():
+    # 1) Fallback offline de full_address sem ViaCEP
+    with patch("app.core.service.tiktok_service.requests.get") as mock_get:
+        parsed_full = TiktokService._parse_tiktok_address({
+            "postal_code": "23860-000",
+            "full_address": "Rua Espírito Santo, 21, Praia do Saco, Mangaratiba, RJ",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "Rio de Janeiro"},
+                {"address_level_name": "CITY", "address_name": "Mangaratiba"},
+            ],
+        })
+    mock_get.assert_not_called()
+    assert parsed_full["logradouro"] == "Rua Espírito Santo"
+    assert parsed_full["numero"] == "21"
+    assert parsed_full["bairro"] == "Praia do Saco"
+    assert parsed_full["cidade"] == "Mangaratiba"
+    assert parsed_full["estado"] == "RJ"
+
+    # 2) Fallback offline de full_address com 3 partes (Rua, num, Bairro) + ViaCEP completa cidade/UF
+    viacep_ok = MagicMock(status_code=200)
+    viacep_ok.json.return_value = {
+        "cep": "23860-000",
+        "logradouro": "Rua Espírito Santo",
+        "bairro": "Praia do Saco",
+        "localidade": "Mangaratiba",
+        "uf": "RJ",
+    }
+    with patch("app.core.service.tiktok_service.requests.get", return_value=viacep_ok) as mock_get:
+        parsed_3parts = TiktokService._parse_tiktok_address({
+            "postal_code": "23860000",
+            "full_address": "Rua Espírito Santo,21,Praia do Saco",
+        })
+    mock_get.assert_called_once()
+    assert parsed_3parts["logradouro"] == "Rua Espírito Santo"
+    assert parsed_3parts["numero"] == "21"
+    assert parsed_3parts["bairro"] == "Praia do Saco"
+    assert parsed_3parts["cidade"] == "Mangaratiba"
+    assert parsed_3parts["estado"] == "RJ"
+
+    # 3) Limpeza de duplicatas no complemento (acentos/pontuação/espaços/concatenação)
+    with patch("app.core.service.tiktok_service.requests.get") as mock_get:
+        parsed_dedup = TiktokService._parse_tiktok_address({
+            "postal_code": "23860-000",
+            "address_line1": "Praia do Saco",
+            "address_line2": "Rua Espírito Santo, 21",
+            "address_line3": "Praia do Saco, Apto 102, Mangaratiba - RJ, 23860-000",
+            "address_detail": "Praia do Saco Rua Espírito Santo 21",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "RJ"},
+                {"address_level_name": "CITY", "address_name": "Mangaratiba"},
+                {"address_level_name": "DISTRICT", "address_name": "Praia do Saco"},
+            ],
+        })
+    mock_get.assert_not_called()
+    assert parsed_dedup["complemento"] == "Apto 102"
+
+    # 4) ViaCEP erro/timeout retorna None graciosamente
+    viacep_err = MagicMock(status_code=200)
+    viacep_err.json.return_value = {"erro": True}
+    with patch("app.core.service.tiktok_service.requests.get", return_value=viacep_err):
+        assert TiktokService._lookup_viacep("00000000") is None
+
+    with patch("app.core.service.tiktok_service.requests.get", side_effect=TimeoutError("timeout")):
+        assert TiktokService._lookup_viacep("01001000") is None
+
+
+def test_find_or_create_customer_fantasia_cpf_name_and_existing_update():
+    cfg = _make_config()
+    db = MagicMock()
+    cfg_q = MagicMock()
+    cfg_q.filter.return_value.first.return_value = cfg
+    db.query.return_value = cfg_q
+    svc = TiktokService(db, id_empresa=1)
+
+    # 1) Novo cliente com buyer_nickname + cpf_name
+    added = []
+    db_new = MagicMock()
+    db_new.query.return_value.filter.return_value.first.return_value = None
+    db_new.add.side_effect = lambda obj: added.append(obj)
+    svc.db = db_new
+
+    novo = svc._find_or_create_customer({
+        "buyer_nickname": "joao_shop",
+        "cpf_name": "João da Silva",
+        "cpf": "52998224725",
+        "buyer_email": "joao@example.com",
+        "recipient_address": {
+            "name": "João Entrega",
+            "postal_code": "01310-100",
+            "address_line1": "Bela Vista",
+            "address_line2": "Avenida Paulista, 100",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "SP"},
+                {"address_level_name": "CITY", "address_name": "São Paulo"},
+            ],
+        },
+    })
+    assert novo.nome_razao == "JOÃO DA SILVA"
+    assert novo.fantasia == "JOAO_SHOP"
+    assert novo.cpf_cnpj == "52998224725"
+
+    # 2) Novo cliente sem buyer_user mas address.name != cpf_name -> fantasia = address.name
+    novo2 = svc._find_or_create_customer({
+        "cpf_name": "Maria Souza",
+        "recipient_address": {
+            "name": "Maria Recebedora",
+            "postal_code": "01310-100",
+            "address_line1": "Bela Vista",
+            "address_line2": "Avenida Paulista, 200",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "SP"},
+                {"address_level_name": "CITY", "address_name": "São Paulo"},
+            ],
+        },
+    })
+    assert novo2.nome_razao == "MARIA SOUZA"
+    assert novo2.fantasia == "MARIA RECEBEDORA"
+
+    # 3) Cliente existente encontrado por cpf_cnpj -> preenche fantasia vazia, cpf_cnpj se zerado e endereço vazio/mascarado
+    existing = SimpleNamespace(
+        id=1,
+        id_sequencial=50,
+        cpf_cnpj="00000000000",
+        nome_razao="CARLOS LIMA",
+        fantasia=None,
+        tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+        cep="",
+        estado=None,
+        cidade=None,
+        bairro="****",
+        logradouro="****",
+        numero="",
+        complemento=None,
+    )
+    db_ext = MagicMock()
+    db_ext.query.return_value.filter.return_value.first.return_value = existing
+    svc.db = db_ext
+
+    updated = svc._find_or_create_customer({
+        "buyer_username": "carlos_tt",
+        "cpf_name": "Carlos Lima",
+        "cpf": "52998224725",
+        "recipient_address": {
+            "name": "Carlos Lima",
+            "postal_code": "01310-100",
+            "address_line1": "Bela Vista",
+            "address_line2": "Avenida Paulista, 500, Conj. 10",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "SP"},
+                {"address_level_name": "CITY", "address_name": "São Paulo"},
+            ],
+        },
+    })
+    assert updated is existing
+    assert existing.fantasia == "CARLOS_TT"
+    assert existing.cpf_cnpj == "52998224725"
+    assert existing.cep == "01310100"
+    assert existing.estado == "SP"
+    assert existing.cidade == "São Paulo"
+    assert existing.bairro == "Bela Vista"
+    assert existing.logradouro == "Avenida Paulista"
+    assert existing.numero == "500"
+    assert existing.complemento == "Conj. 10"
+    db_ext.commit.assert_called_once()
+
+    # 4) Cliente existente encontrado via fallback por email ou nome_razao sem alterações não chama commit
+    db_noop = MagicMock()
+    q_email = MagicMock()
+    q_email.filter.return_value.first.return_value = existing
+    db_noop.query.side_effect = [q_email]
+    svc.db = db_noop
+    same_res = svc._find_or_create_customer({
+        "buyer_nickname": "carlos_tt",
+        "buyer_email": "carlos@example.com",
+        "cpf_name": "Carlos Lima",
+        "recipient_address": {
+            "name": "Carlos Lima",
+            "postal_code": "01310-100",
+            "address_line1": "Bela Vista",
+            "address_line2": "Avenida Paulista, 500, Conj. 10",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "SP"},
+                {"address_level_name": "CITY", "address_name": "São Paulo"},
+            ],
+        },
+    })
+    assert same_res is existing
+    db_noop.commit.assert_not_called()
+
+    # Fallback por nome_razao (cpf_cnpj zerado, sem email)
+    db_by_name = MagicMock()
+    q_name = MagicMock()
+    q_name.filter.return_value.first.return_value = existing
+    db_by_name.query.side_effect = [q_name]
+    svc.db = db_by_name
+    found_name = svc._find_or_create_customer({
+        "cpf_name": "Carlos Lima",
+        "recipient_address": {
+            "postal_code": "01310-100",
+            "address_line1": "Bela Vista",
+            "address_line2": "Avenida Paulista, 500",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "SP"},
+                {"address_level_name": "CITY", "address_name": "São Paulo"},
+            ],
+        },
+    })
+    assert found_name is existing
+
+
+def test_import_order_credit_card_ind_pag_1_and_empty_caixa():
+    from app.core.db.models import FiscalPagamentoEnum
+
+    cfg = _make_config(
+        shop_cipher="cipher_1",
+        vendedor_padrao_id=5,
+        transportadora_padrao_id=None,
+        caixa_padrao=None,
+        situacao_pedido_inicial="orcamento",
+    )
+    db = MagicMock()
+    cfg_q = MagicMock()
+    cfg_q.filter.return_value.first.return_value = cfg
+    dup_q = MagicMock()
+    dup_q.filter.return_value.first.return_value = None
+    prod_q = MagicMock()
+    prod_q.filter.return_value.first.return_value = SimpleNamespace(
+        id=1, id_sequencial=1, sku="SKU-CC", descricao="Prod CC", peso=0.0, ipi_aliquota=0.0
+    )
+    db.query.side_effect = [cfg_q, dup_q, prod_q]
+    db.refresh.side_effect = lambda obj: setattr(obj, "id", 777)
+
+    svc = TiktokService(db, id_empresa=1)
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = {
+        "code": 0,
+        "data": {
+            "orders": [{
+                "id": "TT-CC-1",
+                "status": "AWAITING_SHIPMENT",
+                "payment_method_code": "CCDC",
+                "line_items": [{"seller_sku": "SKU-CC", "product_name": "Prod CC", "sale_price": "50.00"}],
+                "payment": {"total_amount": "60.00", "shipping_fee": "10.00"},
+                "recipient_address": {
+                    "postal_code": "01310-100",
+                    "address_line1": "Bela Vista",
+                    "address_line2": "Avenida Paulista, 10",
+                    "district_info": [
+                        {"address_level_name": "STATE", "address_name": "SP"},
+                        {"address_level_name": "CITY", "address_name": "São Paulo"},
+                    ],
+                },
+            }]
+        },
+    }
+    with patch("app.core.service.tiktok_service.requests.request", return_value=resp):
+        pedido, _ = svc.import_order("TT-CC-1")
+
+    assert pedido.pagamento == FiscalPagamentoEnum.cartao_credito
+    assert pedido.pagamento_descricao == "CARTÃO DE CRÉDITO"
+    assert pedido.caixa_destino_origem is None
+    assert pedido.pagamentos == [{
+        "pagamento": "03",
+        "pagamento_descricao": "CARTÃO DE CRÉDITO",
+        "caixa_destino_origem": "",
+        "valor": 60.0,
+        "ind_pag": 1,
+    }]
+    assert pedido.volumes_peso_bruto is None
+    assert pedido.volumes_peso_liquido is None
+    assert pedido.id_transportadora is None
+
+
+def test_find_or_create_customer_normalizes_existing_lowercase_and_matches_case_insensitively():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    models.Cadastro.__table__.create(bind=engine)
+    models.TiktokConfiguracao.__table__.create(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        db.add(models.TiktokConfiguracao(id_empresa=1, app_key="k", app_secret="s"))
+        existing_by_name = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=10,
+            cpf_cnpj="00000000000",
+            nome_razao="joao silva",
+            fantasia="joao_user",
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+            cep="01310100",
+            estado="SP",
+            cidade="São Paulo",
+            bairro="Bela Vista",
+            logradouro="Avenida Paulista",
+            numero="100",
+            situacao=True,
+        )
+        existing_by_cpf = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=11,
+            cpf_cnpj="52998224725",
+            nome_razao="maria oliveira",
+            fantasia=None,
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+            cep="01310100",
+            estado="SP",
+            cidade="São Paulo",
+            bairro="Bela Vista",
+            logradouro="Avenida Paulista",
+            numero="200",
+            situacao=True,
+        )
+        db.add_all([existing_by_name, existing_by_cpf])
+        db.commit()
+
+        svc = TiktokService(db, id_empresa=1)
+
+        # Match por nome usando func.upper() mesmo quando cadastro antigo está em minúsculas
+        matched_name = svc._find_or_create_customer({
+            "cpf_name": "Joao Silva",
+            "buyer_nickname": "joao_user",
+            "recipient_address": {
+                "postal_code": "01310-100",
+                "address_line1": "Bela Vista",
+                "address_line2": "Avenida Paulista, 100",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "SP"},
+                    {"address_level_name": "CITY", "address_name": "São Paulo"},
+                ],
+            },
+        })
+        assert matched_name.id == existing_by_name.id
+        assert matched_name.nome_razao == "JOAO SILVA"
+        assert matched_name.fantasia == "JOAO_USER"
+
+        # Match por CPF normaliza nome_razao existente e preenche fantasia em caixa alta
+        matched_cpf = svc._find_or_create_customer({
+            "cpf_name": "Maria Oliveira",
+            "cpf": "52998224725",
+            "buyer_username": "maria_tt",
+            "recipient_address": {
+                "postal_code": "01310-100",
+                "address_line1": "Bela Vista",
+                "address_line2": "Avenida Paulista, 200",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "SP"},
+                    {"address_level_name": "CITY", "address_name": "São Paulo"},
+                ],
+            },
+        })
+        assert matched_cpf.id == existing_by_cpf.id
+        assert matched_cpf.nome_razao == "MARIA OLIVEIRA"
+        assert matched_cpf.fantasia == "MARIA_TT"
+    finally:
+        db.close()
+
+
+def test_find_or_create_customer_deduplicates_formatted_cpf_cnpj_and_any_tipo_cadastro():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    models.Cadastro.__table__.create(bind=engine)
+    models.TiktokConfiguracao.__table__.create(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        db.add(models.TiktokConfiguracao(id_empresa=1, app_key="k", app_secret="s"))
+        cpf_formatado = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=20,
+            cpf_cnpj="113.384.697-11",
+            nome_razao="pedro alves",
+            fantasia=None,
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+            cep="01310100",
+            estado="SP",
+            cidade="São Paulo",
+            bairro="Bela Vista",
+            logradouro="Avenida Paulista",
+            numero="10",
+            situacao=True,
+        )
+        cnpj_formatado = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=21,
+            cpf_cnpj="47.515.765/0001-28",
+            nome_razao="empresa exemplo ltda",
+            fantasia="empresa exemplo",
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.juridica,
+            cep="01310100",
+            estado="SP",
+            cidade="São Paulo",
+            bairro="Bela Vista",
+            logradouro="Avenida Paulista",
+            numero="20",
+            situacao=True,
+        )
+        fornecedor_mesmo_cpf = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=22,
+            cpf_cnpj="529.982.247-25",
+            nome_razao="fornecedor vip",
+            fantasia=None,
+            tipo_cadastro=models.CadastroTipoCadastroEnum.fornecedor,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+            cep="01310100",
+            estado="SP",
+            cidade="São Paulo",
+            bairro="Bela Vista",
+            logradouro="Avenida Paulista",
+            numero="30",
+            situacao=True,
+        )
+        db.add_all([cpf_formatado, cnpj_formatado, fornecedor_mesmo_cpf])
+        db.commit()
+
+        svc = TiktokService(db, id_empresa=1)
+
+        # 1) CPF formatado existente encontrado via order_data["cpf"] (sem criar duplicado)
+        res_cpf = svc._find_or_create_customer({
+            "cpf": "11338469711",
+            "cpf_name": "Pedro Alves",
+            "buyer_nickname": "pedro_tt",
+            "recipient_address": {
+                "postal_code": "01310-100",
+                "address_line1": "Bela Vista",
+                "address_line2": "Avenida Paulista, 10",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "SP"},
+                    {"address_level_name": "CITY", "address_name": "São Paulo"},
+                ],
+            },
+        })
+        assert res_cpf.id == cpf_formatado.id
+        assert res_cpf.nome_razao == "PEDRO ALVES"
+        assert res_cpf.fantasia == "PEDRO_TT"
+
+        # 2) CNPJ formatado existente encontrado via buyer_tax_id (sem criar duplicado)
+        res_cnpj = svc._find_or_create_customer({
+            "buyer_tax_id": "47515765000128",
+            "cpf_name": "Empresa Exemplo LTDA",
+            "recipient_address": {
+                "postal_code": "01310-100",
+                "address_line1": "Bela Vista",
+                "address_line2": "Avenida Paulista, 20",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "SP"},
+                    {"address_level_name": "CITY", "address_name": "São Paulo"},
+                ],
+            },
+        })
+        assert res_cnpj.id == cnpj_formatado.id
+        assert res_cnpj.nome_razao == "EMPRESA EXEMPLO LTDA"
+        assert res_cnpj.fantasia == "EMPRESA EXEMPLO"
+
+        # 3) Cadastro existente com outro tipo_cadastro (fornecedor) e payment.cpf é reutilizado
+        res_forn = svc._find_or_create_customer({
+            "payment": {"cpf": "52998224725"},
+            "cpf_name": "Outro Nome Qualquer",
+            "recipient_address": {
+                "postal_code": "01310-100",
+                "address_line1": "Bela Vista",
+                "address_line2": "Avenida Paulista, 30",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "SP"},
+                    {"address_level_name": "CITY", "address_name": "São Paulo"},
+                ],
+            },
+        })
+        assert res_forn.id == fornecedor_mesmo_cpf.id
+        assert db.query(models.Cadastro).count() == 3
+    finally:
+        db.close()
+
+
+def test_find_or_create_customer_whitespace_nome_id_seq_backfill_and_dummy_cnpj_replacement():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    models.Cadastro.__table__.create(bind=engine)
+    models.TiktokConfiguracao.__table__.create(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        db.add(models.TiktokConfiguracao(id_empresa=1, app_key="k", app_secret="s"))
+        existing = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=99,
+            cpf_cnpj="00000000000000",
+            nome_razao="   ",
+            fantasia="   ",
+            email="ws@example.com",
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.juridica,
+            cep="01310100",
+            estado="SP",
+            cidade="São Paulo",
+            bairro="Bela Vista",
+            logradouro="Avenida Paulista",
+            numero="100",
+            situacao=True,
+        )
+        db.add(existing)
+        db.commit()
+        existing.id_sequencial = None
+        db.commit()
+
+        svc = TiktokService(db, id_empresa=1)
+        res = svc._find_or_create_customer({
+            "buyer_email": "ws@example.com",
+            "cpf_name": "Fulano Whitespace",
+            "buyer_nickname": "fulano_tt",
+            "cpf": "52998224725",
+            "recipient_address": {
+                "postal_code": "01310-100",
+                "address_line1": "Bela Vista",
+                "address_line2": "Avenida Paulista, 100",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "SP"},
+                    {"address_level_name": "CITY", "address_name": "São Paulo"},
+                ],
+            },
+        })
+        assert res.id == existing.id
+        assert res.nome_razao == "FULANO WHITESPACE"
+        assert res.fantasia == "FULANO_TT"
+        assert res.id_sequencial == 1
+        assert res.cpf_cnpj == "52998224725"
+        assert res.tipo_pessoa == models.CadastroTipoPessoaEnum.fisica
+    finally:
+        db.close()
 

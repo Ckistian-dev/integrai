@@ -19,6 +19,12 @@ from app.core.db.models import (
 from app.core.config import settings
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import MeliErrorCode, LogStatus
+from app.core.service.cadastro_utils import (
+    DUMMY_CPF_CNPJS,
+    ensure_cadastro_id_sequencial,
+    find_cadastro_by_cpf_cnpj,
+    uppercase_cadastro_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -654,38 +660,14 @@ class MeliService:
             logger.debug(f"Documento não encontrado nos dados do comprador. Usando fallback ID: {doc_number}")
         else:
             doc_number = "".join(c for c in str(doc_number) if c.isalnum()).upper()
-        
-        # 2. Verifica se cliente existe
-        cliente = self.db.query(models.Cadastro).filter(
-            models.Cadastro.cpf_cnpj == str(doc_number),
-            models.Cadastro.id_empresa == self.id_empresa
-        ).first()
 
-        addr = self._extract_delivery_address(shipment_details, billing_info)
-
-        if cliente:
-            logger.info(f"Cliente {doc_number} já existe no ERP para empresa {self.id_empresa}")
-            if self._apply_address_to_record(cliente, addr, self._CADASTRO_ADDR_FIELDS):
-                try:
-                    self.db.commit()
-                    self.db.refresh(cliente)
-                except Exception:
-                    self.db.rollback()
-                    raise
-            return cliente
-
-        # 3. Se não existe, cria novo
-        shipping_addr = (shipment_details or {}).get('receiver_address') or {}
-        
-        # --- NOVA LÓGICA: DADOS DO COMPRADOR ---
+        # Extração do nome do comprador (usada tanto no fallback por nome quanto na criação)
         nome_completo = None
 
         # 1. Tenta obter o nome/razão social a partir do billing_info (adicional ou principal)
         if billing_info:
-            # 1a. Verifica additional_info
             add_info = billing_info.get('additional_info') or []
             if isinstance(add_info, list):
-                # Procura por BUSINESS_NAME (Razão Social / Nome da empresa)
                 bus_name = next((x.get('value') for x in add_info if x.get('type') == 'BUSINESS_NAME'), None)
                 if bus_name:
                     nome_completo = bus_name
@@ -696,7 +678,6 @@ class MeliService:
                     if full:
                         nome_completo = full
 
-            # 1b. Fallback para campos principais do billing_info
             if not nome_completo:
                 b_name = billing_info.get('name')
                 b_last = billing_info.get('last_name')
@@ -720,6 +701,39 @@ class MeliService:
             if not nome_completo:
                 nome_completo = ml_order.get('buyer', {}).get('nickname')
 
+        nome_razao_seguro = (nome_completo or "CLIENTE MERCADO LIVRE").strip().upper()[:255] or "CLIENTE MERCADO LIVRE"
+
+        # 2. Verifica se cliente existe (exclui documentos dummy 00000000000 / 00000000000000)
+        cliente = find_cadastro_by_cpf_cnpj(self.db, self.id_empresa, doc_number)
+
+        if not cliente and doc_number in DUMMY_CPF_CNPJS and nome_razao_seguro != "CLIENTE MERCADO LIVRE":
+            cliente = self.db.query(models.Cadastro).filter(
+                func.upper(func.trim(models.Cadastro.nome_razao)) == nome_razao_seguro,
+                models.Cadastro.id_empresa == self.id_empresa,
+                models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.cliente,
+            ).first()
+
+        addr = self._extract_delivery_address(shipment_details, billing_info)
+
+        if cliente:
+            logger.info(f"Cliente {doc_number} já existe no ERP para empresa {self.id_empresa}")
+            changed = self._apply_address_to_record(cliente, addr, self._CADASTRO_ADDR_FIELDS)
+            if ensure_cadastro_id_sequencial(self.db, cliente, self.id_empresa):
+                changed = True
+            if uppercase_cadastro_names(cliente, default_nome=nome_razao_seguro, nome_max_len=255):
+                changed = True
+            if changed:
+                try:
+                    self.db.commit()
+                    self.db.refresh(cliente)
+                except Exception:
+                    self.db.rollback()
+                    raise
+            return cliente
+
+        # 3. Se não existe, cria novo
+        shipping_addr = (shipment_details or {}).get('receiver_address') or {}
+
         # Determina tipo de pessoa
         tipo_pessoa = CadastroTipoPessoaEnum.fisica
         if doc_type == 'CNPJ':
@@ -727,11 +741,11 @@ class MeliService:
         elif len(str(doc_number)) > 11:
              tipo_pessoa = CadastroTipoPessoaEnum.juridica
 
-        logger.info(f"Criando novo cliente {doc_number} ({nome_completo}) para empresa {self.id_empresa}")
+        logger.info(f"Criando novo cliente {doc_number} ({nome_razao_seguro}) para empresa {self.id_empresa}")
         novo_cliente = models.Cadastro(
             id_empresa=self.id_empresa,
             cpf_cnpj=str(doc_number),
-            nome_razao=nome_completo[:255].upper(), # Limita tamanho e converte para caixa alta
+            nome_razao=nome_razao_seguro, # Limita tamanho e converte para caixa alta
             fantasia="CLIENTE MERCADO LIVRE",
             tipo_pessoa=tipo_pessoa,
             tipo_cadastro=CadastroTipoCadastroEnum.cliente,
@@ -975,11 +989,21 @@ class MeliService:
 
         if carrier:
             logger.info(f"Transportadora vinculada com sucesso no ERP: '{carrier.nome_razao}' para o envio do ML '{carrier_name}'")
+            changed = ensure_cadastro_id_sequencial(self.db, carrier, self.id_empresa)
+            if uppercase_cadastro_names(carrier):
+                changed = True
+            if changed:
+                try:
+                    self.db.commit()
+                    self.db.refresh(carrier)
+                except Exception:
+                    self.db.rollback()
+                    raise
             return carrier
 
         # --- FALLBACK: CRIA SE NÃO EXISTIR ---
         # Garante o fluxo criando uma entidade limpa baseada no termo core principal encontrado
-        display_name = "MERCADO ENVIOS" if "Mercado Envios" in search_terms else carrier_name.upper()
+        display_name = ("MERCADO ENVIOS" if "Mercado Envios" in search_terms else carrier_name.upper())[:100]
         
         logger.warning(f"Nenhuma transportadora compatível encontrada no ERP para '{carrier_name}'. Criando registro virtual.")
         new_carrier = models.Cadastro(
@@ -1169,11 +1193,11 @@ class MeliService:
             peso_bruto_total += (peso_unitario * qtd)
             total_produtos += subtotal
 
-            # --- Lógica de IPI e Totais Detalhados ---
-            ipi_aliquota = float(produto.ipi_aliquota or 0)
-            valor_ipi = round(subtotal * (ipi_aliquota / 100), 2)
-            total_com_ipi = round(subtotal + valor_ipi, 2)
-            total_ipi_global += valor_ipi
+            # --- Lógica de IPI e Totais Detalhados (IPI automático desativado na importação) ---
+            ipi_aliquota = 0.0
+            valor_ipi = 0.0
+            total_com_ipi = subtotal
+            total_ipi_global = 0.0
 
             itens_erp.append({
                 "id_produto": produto.id_sequencial if produto.id_sequencial is not None else produto.id,
@@ -1321,8 +1345,8 @@ class MeliService:
                         if existing_item.get('id_produto') == new_item['id_produto'] and existing_item.get('valor_unitario') == new_item['valor_unitario']:
                             existing_item['quantidade'] += new_item['quantidade']
                             existing_item['subtotal'] = round(existing_item['subtotal'] + new_item['subtotal'], 2)
-                            existing_item['valor_ipi'] = round(existing_item['valor_ipi'] + new_item['valor_ipi'], 2)
-                            existing_item['total_com_ipi'] = round(existing_item['total_com_ipi'] + new_item['total_com_ipi'], 2)
+                            existing_item['valor_ipi'] = round(float(existing_item.get('valor_ipi') or 0.0) + new_item['valor_ipi'], 2)
+                            existing_item['total_com_ipi'] = round(existing_item['subtotal'] + existing_item['valor_ipi'], 2)
                             found = True
                             break
                     if not found:
@@ -1338,6 +1362,7 @@ class MeliService:
 
                 # Atualiza valor de frete (soma se houver frete adicional)
                 existing_pedido.valor_frete = float(existing_pedido.valor_frete or 0) + valor_frete
+                existing_pedido.total_frete = round(float(existing_pedido.valor_frete or 0.0) + float(existing_pedido.ipi_frete or 0.0), 2)
 
                 # Recalcula total final
                 total_prod_merged = sum(float(item['subtotal']) for item in current_items)
@@ -1421,6 +1446,8 @@ class MeliService:
             
             # --- DADOS DE FRETE COMPLETOS ---
             valor_frete=valor_frete,
+            ipi_frete=0.0,
+            total_frete=round(valor_frete, 2),
             modalidade_frete=modalidade_frete,
             id_transportadora=transportadora_id,
             

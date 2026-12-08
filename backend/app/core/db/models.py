@@ -1569,6 +1569,7 @@ class TiktokConfiguracao(Base):
     
     # Aba: Preferências
     vendedor_padrao_id = Column(Integer, nullable=True, info={'tab': 'Preferências', 'label': 'Vendedor Padrão', 'placeholder': 'Selecione...', 'foreign_key_model': 'cadastros', 'foreign_key_label_field': 'nome_razao'})
+    transportadora_padrao_id = Column(Integer, nullable=True, info={'tab': 'Preferências', 'label': 'Transportadora Padrão', 'placeholder': 'Selecione...', 'foreign_key_model': 'cadastros', 'foreign_key_label_field': 'nome_razao'})
     situacao_pedido_inicial = Column(SQLAlchemyEnum(PedidoSituacaoEnum, native_enum=True), nullable=False, default=PedidoSituacaoEnum.orcamento, 
                       info={'tab': 'Preferências', 'label': 'Situação ao Importar', 'placeholder': 'Selecione...'})
     caixa_padrao = Column(String, nullable=True, info={'tab': 'Preferências', 'component': 'creatable_select', 'label': 'Caixa/Banco Padrão', 'placeholder': 'Ex: Banco Itaú'})

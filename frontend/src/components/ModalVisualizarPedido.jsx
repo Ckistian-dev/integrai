@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import { FaFilePdf, FaBuilding } from 'react-icons/fa';
 import html2pdf from 'html2pdf.js';
 import { toast } from 'react-toastify';
-import { calcularValoresItem, calcularTotaisPedido } from '../utils/pedidoCalculos';
+import { calcularValoresItem, calcularTotaisPedido, isPedidoImportado } from '../utils/pedidoCalculos';
 
 // Objeto padrão para evitar erros caso o pedido venha nulo
 const pedidoVazio = {
@@ -359,14 +359,15 @@ export default function ModalVisualizarPedido({ pedido = pedidoVazio, onClose })
     const itensEnriquecidosECalculados = useMemo(() => {
         if (loading) return [];
         if (!itensOriginais) return [];
+        const disableAutoIpi = isPedidoImportado(pedido);
         return itensOriginais.map(item => {
             const targetId = item.id_produto || item.produto_id;
             const produtoInfo = produtosDisponiveis.find(p => p.id === targetId || p.id_sequencial === targetId);
             const descricao = produtoInfo ? produtoInfo.descricao : (item.descricao || item.produto);
             const itemComNome = { ...item, descricao, produto: descricao };
-            return calcularValoresItem(itemComNome, produtoInfo);
+            return calcularValoresItem(itemComNome, produtoInfo, { disableAutoIpi });
         });
-    }, [itensOriginais, produtosDisponiveis, loading]);
+    }, [itensOriginais, produtosDisponiveis, loading, pedido]);
     
     const totaisPedido = useMemo(() => {
         return calcularTotaisPedido(pedido, itensEnriquecidosECalculados);

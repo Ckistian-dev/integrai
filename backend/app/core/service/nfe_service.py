@@ -20,6 +20,7 @@ from lxml import etree
 from app.core.security_guard import safe_xml_fromstring
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from pynfe.processamento.comunicacao import ComunicacaoSefaz
@@ -1963,6 +1964,35 @@ class NFeService:
         if not base or not aliquota:
             return Decimal('0.00')
         return (base * (aliquota / Decimal('100'))).quantize(Decimal('0.01'))
+
+    def _is_pedido_importado_marketplace(self, pedido) -> bool:
+        if not pedido:
+            return False
+        for field in (
+            "tiktok_order_id",
+            "shopee_order_sn",
+            "meli_order_id",
+            "meli_pack_id",
+            "meli_shipment_id",
+        ):
+            val = getattr(pedido, field, None)
+            if isinstance(val, (str, int)) and not isinstance(val, bool) and str(val).strip():
+                return True
+        origem = getattr(pedido, "origem_venda", None)
+        if isinstance(origem, str):
+            origem_norm = origem.strip().lower()
+            if origem_norm in {
+                "tiktok shop",
+                "tiktok",
+                "shopee",
+                "mercado livre",
+                "mercadolivre",
+                "magento",
+                "magento ecommerce",
+                "importado",
+            }:
+                return True
+        return False
     
     def gerar_devolucao(self, pedido_id: int):
         """
@@ -2156,7 +2186,7 @@ class NFeService:
             "id": num_novo
         }
 
-    def emitir_nfe(self, pedido_id: int, id_regra_tributaria: int = None):
+    def emitir_nfe(self, pedido_id: int, id_regra_tributaria: int = None, _tentativa_539: int = 0):
         # 1. Busca Dados do Pedido
         pedido = self.db.query(models.Pedido).filter(
             models.Pedido.id_empresa == self.id_empresa,
@@ -3157,20 +3187,24 @@ class NFeService:
                     if regra.ipi_cst: 
                         # CST (ex: 50)
                         ipi_cst_val = regra.ipi_cst.value
-                        
-                        # Prioriza a alíquota salva no item do pedido, fallback para o cadastro do produto
+                        is_marketplace_import = self._is_pedido_importado_marketplace(pedido)
+
+                        # Prioriza a alíquota salva no item do pedido, fallback para o cadastro do produto (apenas fora de marketplaces)
                         aliq_ipi_val = item.get('ipi_aliquota')
                         if aliq_ipi_val is None or str(aliq_ipi_val).strip() == "":
-                            aliq_ipi_val = produto_db.ipi_aliquota or Decimal('0.00')
+                            aliq_ipi_val = Decimal('0.00') if is_marketplace_import else (produto_db.ipi_aliquota or Decimal('0.00'))
                         aliq_ipi = safe_decimal(aliq_ipi_val)
-                        
+
                         # Base de Cálculo do IPI = Valor Produto + Frete
                         base_ipi = valor_total + valor_frete_item
-                        
+
                         # Calcula valor se a alíquota for maior que zero
                         val_ipi = Decimal('0.00')
-                        if aliq_ipi > 0:
-                             val_ipi = self._calc_valor(base_ipi, aliq_ipi)
+                        if is_marketplace_import and safe_decimal(item.get('valor_ipi')) <= Decimal('0.00'):
+                            aliq_ipi = Decimal('0.00')
+                            val_ipi = Decimal('0.00')
+                        elif aliq_ipi > 0:
+                            val_ipi = self._calc_valor(base_ipi, aliq_ipi)
 
                         kwargs_tributos.update({
                             'ipi_codigo_enquadramento': ipi_cst_val,
@@ -3545,11 +3579,14 @@ class NFeService:
                             val_ipi_proc = safe_decimal(getattr(proc_item, 'valor_ipi', 0))
                             bc_ipi_proc = safe_decimal(getattr(proc_item, 'bc_ipi', 0))
                             if val_ipi_proc > 0 or bc_ipi_proc > 0:
+                                raw_aliq_ipi = item.get('ipi_aliquota')
+                                if raw_aliq_ipi is None or str(raw_aliq_ipi).strip() == "":
+                                    raw_aliq_ipi = getattr(produto_db, 'ipi_aliquota', 0)
                                 kwargs_tributos.update({
                                     'ipi_codigo_enquadramento': '00',
                                     'ipi_classe_enquadramento': '999',
                                     'ipi_valor_ipi': val_ipi_proc,
-                                    'ipi_aliquota': safe_decimal(item.get('ipi_aliquota') or getattr(produto_db, 'ipi_aliquota', 0)),
+                                    'ipi_aliquota': safe_decimal(raw_aliq_ipi),
                                     'ipi_valor_base_calculo': bc_ipi_proc,
                                 })
 
@@ -4054,8 +4091,8 @@ class NFeService:
                 xMotivo_list = xml_resp.xpath('//ns:xMotivo', namespaces=ns)
                 xMotivo = xMotivo_list[0].text if xMotivo_list else ''
                 
-                # 100 = Autorizado
-                if cStat == '100':
+                # 100 = Autorizado | 150 = Autorizado fora do prazo
+                if cStat in ('100', '150'):
                     chNFe_list = xml_resp.xpath('//ns:chNFe', namespaces=ns)
                     chNFe = chNFe_list[0].text if chNFe_list else ''
                     
@@ -4065,8 +4102,17 @@ class NFeService:
                     dhRecbto_list = xml_resp.xpath('//ns:dhRecbto', namespaces=ns)
                     dhRecbto = dhRecbto_list[0].text if dhRecbto_list else datetime.now(TZ_BR).isoformat()
 
-                    # Gera o PDF da DANFE
-                    pdf_b64 = self._gerar_danfe(xml_assinado, nProt, dhRecbto, chNFe)
+                    # Gera o PDF da DANFE sem impedir a persistência da autorização fiscal
+                    try:
+                        pdf_b64 = self._gerar_danfe(xml_assinado, nProt, dhRecbto, chNFe)
+                    except Exception as danfe_err:
+                        log_error(
+                            "NFE", "nfe_service", "emitir_nfe", NfeErrorCode.DANFE_GENERATION,
+                            f"NF-e autorizada pela SEFAZ, mas houve falha ao gerar DANFE para Pedido #{pedido_id}: {danfe_err}",
+                            exc=danfe_err,
+                            context={"pedido_id": pedido_id, "chave": chNFe, "numero_nf": numero_nf}
+                        )
+                        pdf_b64 = None
                     
                     # --- MONTAGEM DO XML DE DISTRIBUIÇÃO (nfeProc) ---
                     # O Mercado Livre e outros marketplaces exigem o XML completo (NFe + Protocolo)
@@ -4109,11 +4155,13 @@ class NFeService:
                     pedido.natureza_operacao = int(tp_nf)
                     
                     # Atualiza Sequencial da Empresa (Apenas se não for desenvolvimento)
-                    is_development = os.getenv("ENVIRONMENT", "development") == "development"
                     if not is_development:
-                        proximo_numero = self.empresa.nfe_numero_sequencial + 1
+                        proximo_numero = max(int(self.empresa.nfe_numero_sequencial or 1), int(numero_nf)) + 1
                         logger.info(f"[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa {self.empresa.razao}: {self.empresa.nfe_numero_sequencial} -> {proximo_numero}")
                         self.empresa.nfe_numero_sequencial = proximo_numero
+
+                    # Persiste imediatamente a autorização e o novo sequencial antes das integrações externas
+                    self.db.commit()
                     
                     # --- EXECUTA INTEGRAÇÕES ---
                     if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
@@ -4152,18 +4200,21 @@ class NFeService:
                         "pdf": pdf_b64
                     }
                 elif cStat == '539':
-                    # CASO 2: DUPLICIDADE
-                    # A numeração já existe na SEFAZ com outra chave.
-                    
-                    erro_detalhado = (
-                        f"Duplicidade de NF-e: A numeração {numero_nf} já foi utilizada na SEFAZ "
-                        f"com outra chave de acesso."
-                    )
-                    
-                    pedido.status_sefaz = f"{cStat} - {xMotivo}"
-                    self.db.commit()
-                    
-                    raise HTTPException(status_code=409, detail=erro_detalhado)
+                    if self._tratar_rejeicao_539(
+                        pedido=pedido,
+                        pedido_id=pedido_id,
+                        numero_nf=numero_nf,
+                        serie_nf=serie_nf,
+                        cStat=cStat,
+                        xMotivo=xMotivo,
+                        is_development=is_development,
+                        tentativa_539=_tentativa_539,
+                    ):
+                        return self.emitir_nfe(
+                            pedido_id,
+                            id_regra_tributaria=id_regra_tributaria,
+                            _tentativa_539=_tentativa_539 + 1,
+                        )
                 
                 else:
                     # Rejeição
@@ -4173,39 +4224,9 @@ class NFeService:
 
             else:
                 # Erro de comunicação ou validação local
-                # Tenta extrair cStat e xMotivo mesmo em caso de erro (ex: 656 - Consumo Indevido)
+                # Tenta extrair cStat e xMotivo mesmo em caso de erro (ex: 539 - Duplicidade, 656 - Consumo Indevido)
                 response_data = envio[1]
-                cStat_err = ''
-                xMotivo_err = ''
-                
-                try:
-                    # Se for objeto lxml
-                    if hasattr(response_data, 'xpath'):
-                        xml_err = response_data
-                    # Se for string/bytes/outro
-                    else:
-                        if hasattr(response_data, 'text'):
-                            raw_str = response_data.text
-                        elif hasattr(response_data, 'content'):
-                            raw_str = response_data.content.decode('utf-8', errors='ignore')
-                        else:
-                            raw_str = str(response_data)
-
-                        # Remove declaração de encoding se houver para evitar erro de parse
-                        if '<?xml' in raw_str:
-                            raw_str = raw_str.split('?>')[-1]
-                        xml_err = etree.fromstring(raw_str.encode('utf-8'))
-
-                    if xml_err is not None:
-                        cStat_nodes = xml_err.xpath('//*[local-name()="cStat"]')
-                        if cStat_nodes:
-                            cStat_err = cStat_nodes[0].text
-                        
-                        xMotivo_nodes = xml_err.xpath('//*[local-name()="xMotivo"]')
-                        if xMotivo_nodes:
-                            xMotivo_err = xMotivo_nodes[0].text
-                except Exception as e:
-                    print(f"Erro ao parsear resposta de erro SEFAZ: {e}")
+                cStat_err, xMotivo_err = self._extrair_status_retorno_sefaz(response_data)
 
                 # === ADICIONE A CHAMADA AQUI ===
                 # Se o erro indicar falha de Schema (215, 225, ou mensagem SAX)
@@ -4215,6 +4236,23 @@ class NFeService:
                 # ===============================
 
                 if cStat_err:
+                    if cStat_err == '539':
+                        if self._tratar_rejeicao_539(
+                            pedido=pedido,
+                            pedido_id=pedido_id,
+                            numero_nf=numero_nf,
+                            serie_nf=serie_nf,
+                            cStat=cStat_err,
+                            xMotivo=xMotivo_err,
+                            is_development=is_development,
+                            tentativa_539=_tentativa_539,
+                        ):
+                            return self.emitir_nfe(
+                                pedido_id,
+                                id_regra_tributaria=id_regra_tributaria,
+                                _tentativa_539=_tentativa_539 + 1,
+                            )
+
                     pedido.status_sefaz = f"{cStat_err} - {xMotivo_err}"
                     self.db.commit()
 
@@ -5972,20 +6010,217 @@ class NFeService:
         logger.info(f"Importação da nota ID {nota_id} finalizada com sucesso.")
         return {"success": True}
 
+    def _extrair_status_retorno_sefaz(self, response_data: Any) -> Tuple[str, str]:
+        """Extrai cStat e xMotivo de respostas de erro/rejeição da SEFAZ (priorizando infProt)."""
+        cStat_err = ''
+        xMotivo_err = ''
+        try:
+            if isinstance(response_data, etree._Element):
+                xml_err = response_data
+            else:
+                if hasattr(response_data, 'text'):
+                    raw_str = response_data.text
+                elif hasattr(response_data, 'content'):
+                    raw_str = response_data.content.decode('utf-8', errors='ignore')
+                else:
+                    raw_str = str(response_data)
+
+                if '<?xml' in raw_str:
+                    raw_str = raw_str.split('?>', 1)[-1]
+                xml_err = safe_xml_fromstring(raw_str.encode('utf-8'))
+
+            if xml_err is not None:
+                cStat_nodes = (
+                    xml_err.xpath('//*[local-name()="protNFe"]/*[local-name()="infProt"]/*[local-name()="cStat"]')
+                    or xml_err.xpath('//*[local-name()="cStat"]')
+                )
+                if cStat_nodes and cStat_nodes[0].text:
+                    cStat_err = cStat_nodes[0].text.strip()
+
+                xMotivo_nodes = (
+                    xml_err.xpath('//*[local-name()="protNFe"]/*[local-name()="infProt"]/*[local-name()="xMotivo"]')
+                    or xml_err.xpath('//*[local-name()="xMotivo"]')
+                )
+                if xMotivo_nodes and xMotivo_nodes[0].text:
+                    xMotivo_err = xMotivo_nodes[0].text.strip()
+        except Exception as e:
+            print(f"Erro ao parsear resposta de erro SEFAZ: {e}")
+
+        return cStat_err, xMotivo_err
+
+    def _tratar_rejeicao_539(
+        self,
+        pedido: models.Pedido,
+        pedido_id: int,
+        numero_nf: int,
+        serie_nf: Any,
+        cStat: str,
+        xMotivo: str,
+        is_development: bool,
+        tentativa_539: int,
+    ) -> bool:
+        """
+        Trata rejeição SEFAZ 539 (Duplicidade com diferença na Chave de Acesso).
+        Avança o sequencial da empresa além da numeração já registrada na SEFAZ e:
+        - se a chave conflitante pertencer a outro pedido do ERP, autoriza nova tentativa automática;
+        - caso contrário, persiste status/sequencial e levanta HTTP 409 com detalhes da chave existente.
+        """
+        match_chave = re.search(r"\b(\d{44})\b", xMotivo or "")
+        chave_conflito = match_chave.group(1) if match_chave else None
+
+        novo_sequencial = None
+        if not is_development:
+            numero_conflito = int(numero_nf)
+            if chave_conflito and chave_conflito[22:25].isdigit() and chave_conflito[25:34].isdigit():
+                serie_conflito = int(chave_conflito[22:25])
+                if not isinstance(serie_nf, int) or serie_conflito == serie_nf:
+                    numero_conflito = max(numero_conflito, int(chave_conflito[25:34]))
+            novo_sequencial = max(int(self.empresa.nfe_numero_sequencial or 1), numero_conflito) + 1
+            self.empresa.nfe_numero_sequencial = novo_sequencial
+
+        outro_pedido = None
+        if chave_conflito:
+            try:
+                outro_pedido = self.db.query(models.Pedido).filter(
+                    models.Pedido.id_empresa == self.id_empresa,
+                    models.Pedido.id != pedido.id,
+                    or_(
+                        models.Pedido.chave_acesso == chave_conflito,
+                        models.Pedido.observacao.like(f"%{chave_conflito}%"),
+                    ),
+                ).first()
+            except Exception:
+                outro_pedido = None
+
+        if (
+            isinstance(outro_pedido, models.Pedido)
+            and outro_pedido is not pedido
+            and getattr(outro_pedido, "id", None) != getattr(pedido, "id", None)
+            and not is_development
+            and tentativa_539 < 3
+        ):
+            outro_ref = outro_pedido.id_sequencial or outro_pedido.id
+            log_warning(
+                "NFE", "nfe_service", "emitir_nfe", NfeErrorCode.SEFAZ_REJECTION,
+                f"Rejeição 539 no Pedido #{pedido_id}: número {numero_nf} já usado no Pedido #{outro_ref} "
+                f"(chave {chave_conflito}). Sequencial avançado para {novo_sequencial}; tentando novamente.",
+                {"pedido_id": pedido_id, "numero_nf": numero_nf, "novo_sequencial": novo_sequencial, "chave_conflito": chave_conflito},
+            )
+            self.db.commit()
+            return True
+
+        pedido.status_sefaz = f"{cStat} - {xMotivo}"
+        self.db.commit()
+
+        log_warning(
+            "NFE", "nfe_service", "emitir_nfe", NfeErrorCode.SEFAZ_REJECTION,
+            f"Rejeição 539 no Pedido #{pedido_id}: número {numero_nf} já utilizado na SEFAZ"
+            + (f" (chave {chave_conflito})" if chave_conflito else "")
+            + (f". Sequencial avançado para {novo_sequencial}." if novo_sequencial is not None else "."),
+            {"pedido_id": pedido_id, "numero_nf": numero_nf, "novo_sequencial": novo_sequencial, "chave_conflito": chave_conflito},
+        )
+
+        if novo_sequencial is not None:
+            detalhe_chave = f" com a chave {chave_conflito}" if chave_conflito else ""
+            erro_detalhado = (
+                f"Duplicidade de NF-e (539): A numeração {numero_nf} (Série {serie_nf}) já foi utilizada na SEFAZ"
+                f"{detalhe_chave}. O sequencial da empresa foi avançado para {novo_sequencial}. "
+                f"Verifique se este pedido já possui NF-e autorizada na SEFAZ antes de tentar novamente."
+            )
+        else:
+            detalhe_chave = f" ({chave_conflito})" if chave_conflito else ""
+            erro_detalhado = (
+                f"Duplicidade de NF-e (539): A numeração {numero_nf} já foi utilizada na SEFAZ "
+                f"com outra chave de acesso{detalhe_chave}."
+            )
+
+        raise HTTPException(status_code=409, detail=erro_detalhado)
+
+    def _buscar_pedido_conflito_numero_nfe(
+        self, numero_nf: int, serie_busca: Optional[int]
+    ) -> Optional[models.Pedido]:
+        """
+        Verifica se um número de NF-e (modelo 55, série correspondente) já foi
+        consumido em algum pedido da empresa (autorizado, cancelado, com CC-e,
+        denegado ou preservado no histórico de reemissão).
+        """
+        numero_str = str(numero_nf)
+        candidatos = self.db.query(models.Pedido).filter(
+            models.Pedido.id_empresa == self.id_empresa,
+            or_(
+                models.Pedido.observacao.like(f"%[NF-e anterior: nº {numero_str} |%"),
+                (
+                    (models.Pedido.numero_nf == numero_str)
+                    & or_(
+                        models.Pedido.status_sefaz.like("100%"),
+                        models.Pedido.status_sefaz.like("150%"),
+                        models.Pedido.status_sefaz.like("101%"),
+                        models.Pedido.status_sefaz.like("110%"),
+                        models.Pedido.status_sefaz.like("301%"),
+                        models.Pedido.status_sefaz.like("302%"),
+                        models.Pedido.status_sefaz.like("CANCELADA:%"),
+                        models.Pedido.status_sefaz.like("CC-e%"),
+                        (models.Pedido.protocolo_autorizacao.isnot(None) & (models.Pedido.protocolo_autorizacao != "")),
+                        (models.Pedido.xml_autorizado.isnot(None) & (models.Pedido.xml_autorizado != "")),
+                        (models.Pedido.chave_acesso.isnot(None) & (models.Pedido.chave_acesso != "")),
+                    )
+                ),
+            ),
+        ).all()
+
+        for p in candidatos or []:
+            if not isinstance(p, models.Pedido):
+                continue
+
+            status_sefaz = (getattr(p, "status_sefaz", None) or "").strip()
+            usado_no_numero_atual = (
+                getattr(p, "numero_nf", None) == numero_str
+                and (
+                    status_sefaz.startswith(("100", "150", "101", "110", "301", "302", "CANCELADA:", "CC-e"))
+                    or bool(getattr(p, "protocolo_autorizacao", None))
+                    or bool(getattr(p, "xml_autorizado", None))
+                    or bool(getattr(p, "chave_acesso", None))
+                )
+            )
+            if usado_no_numero_atual:
+                chave = getattr(p, "chave_acesso", None) or ""
+                modelo_serie_ok = True
+                if len(chave) == 44:
+                    if chave[20:22] != "55":
+                        modelo_serie_ok = False
+                    elif isinstance(serie_busca, int) and chave[22:25].isdigit() and int(chave[22:25]) != serie_busca:
+                        modelo_serie_ok = False
+                else:
+                    modelo_fiscal = getattr(p, "modelo_fiscal", None)
+                    if modelo_fiscal not in (None, 55):
+                        modelo_serie_ok = False
+                if modelo_serie_ok:
+                    return p
+
+            obs = getattr(p, "observacao", None) or ""
+            match_obs = re.search(rf"\[NF-e anterior:\s*nº\s*{re.escape(numero_str)}\s*\|\s*chave\s*(\d{{44}})", obs)
+            if match_obs:
+                chave_ant = match_obs.group(1)
+                if chave_ant[20:22] != "55":
+                    continue
+                if isinstance(serie_busca, int) and chave_ant[22:25].isdigit() and int(chave_ant[22:25]) != serie_busca:
+                    continue
+                return p
+            if f"[NF-e anterior: nº {numero_str} |" in obs:
+                return p
+
+        return None
+
     def _resolver_proximo_numero_nfe(self, empresa_lock, serie_nf: Optional[int] = None) -> int:
         """
         Resolve o próximo número sequencial de NF-e livre de conflitos com
-        notas já autorizadas em `pedidos` e faixas já homologadas em `nfe_inutilizacoes`.
+        notas já utilizadas em `pedidos` e faixas já homologadas em `nfe_inutilizacoes`.
         """
         numero_nf = empresa_lock.nfe_numero_sequencial
         serie_busca = serie_nf if isinstance(serie_nf, int) else getattr(empresa_lock, "nfe_serie", None)
 
         while True:
-            conflito_pedido = self.db.query(models.Pedido).filter(
-                models.Pedido.id_empresa == self.id_empresa,
-                models.Pedido.numero_nf == str(numero_nf),
-                models.Pedido.status_sefaz.like('100%')
-            ).first()
+            conflito_pedido = self._buscar_pedido_conflito_numero_nfe(numero_nf, serie_busca)
 
             if isinstance(conflito_pedido, models.Pedido):
                 logger.warning(

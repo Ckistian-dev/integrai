@@ -8,6 +8,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 from urllib.parse import urlencode
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
 
@@ -20,6 +21,11 @@ from app.core.db.models import (
 
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import ShopeeErrorCode, LogStatus
+from app.core.service.cadastro_utils import (
+    ensure_cadastro_id_sequencial,
+    find_cadastro_by_cpf_cnpj,
+    uppercase_cadastro_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -694,7 +700,7 @@ class ShopeeService:
         recipient_name = address.get('name')
         
         nome_razao = str(recipient_name or buyer_user or "CLIENTE SHOPEE").strip().upper()[:100]
-        fantasia = str(buyer_user).strip()[:100] if buyer_user else None
+        fantasia = str(buyer_user).strip().upper()[:100] if buyer_user and str(buyer_user).strip() else None
         
         cpf_cnpj, tipo_pessoa = self._extract_cpf_cnpj(order_data, address)
         raw_phone = address.get('phone') or address.get('mobile') or order_data.get('dropshipper_phone') or ''
@@ -702,30 +708,26 @@ class ShopeeService:
         
         parsed_addr = self._parse_shopee_address(address)
 
-        cliente_existente = None
-        if cpf_cnpj != '00000000000':
-            cliente_existente = self.db.query(models.Cadastro).filter(
-                models.Cadastro.cpf_cnpj == cpf_cnpj,
-                models.Cadastro.id_empresa == self.id_empresa,
-                models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.cliente
-            ).first()
+        cliente_existente = find_cadastro_by_cpf_cnpj(self.db, self.id_empresa, cpf_cnpj)
 
         if not cliente_existente:
             cliente_existente = self.db.query(models.Cadastro).filter(
-                models.Cadastro.nome_razao == nome_razao,
+                func.upper(models.Cadastro.nome_razao) == nome_razao,
                 models.Cadastro.id_empresa == self.id_empresa,
                 models.Cadastro.tipo_cadastro == CadastroTipoCadastroEnum.cliente
             ).first()
 
         if cliente_existente:
-            if cliente_existente.id_sequencial is None:
-                from sqlalchemy import text
-                stmt = text('SELECT COALESCE(MAX(id_sequencial), 0) + 1 FROM "cadastros" WHERE id_empresa = :emp_id')
-                next_seq = self.db.execute(stmt, {"emp_id": self.id_empresa}).scalar() or 1
-                cliente_existente.id_sequencial = next_seq
-            if cpf_cnpj != '00000000000' and cliente_existente.cpf_cnpj == '00000000000':
-                cliente_existente.cpf_cnpj = cpf_cnpj
+            uppercase_cadastro_names(
+                cliente_existente,
+                default_nome=nome_razao,
+                backfill_fantasia=fantasia,
+            )
+            ensure_cadastro_id_sequencial(self.db, cliente_existente, self.id_empresa)
+            existing_digits = "".join(filter(str.isdigit, str(getattr(cliente_existente, "cpf_cnpj", None) or "")))
+            if cpf_cnpj not in ("", "00000000000", "00000000000000") and existing_digits in ("", "00000000000", "00000000000000"):
                 cliente_existente.tipo_pessoa = tipo_pessoa
+                cliente_existente.cpf_cnpj = cpf_cnpj
             if phone:
                 cliente_existente.telefone = phone
                 cliente_existente.celular = phone
@@ -793,11 +795,10 @@ class ShopeeService:
         ).first()
 
         if carrier:
-            if carrier.id_sequencial is None:
-                from sqlalchemy import text
-                stmt = text('SELECT COALESCE(MAX(id_sequencial), 0) + 1 FROM "cadastros" WHERE id_empresa = :emp_id')
-                next_seq = self.db.execute(stmt, {"emp_id": self.id_empresa}).scalar() or 1
-                carrier.id_sequencial = next_seq
+            changed = ensure_cadastro_id_sequencial(self.db, carrier, self.id_empresa)
+            if uppercase_cadastro_names(carrier):
+                changed = True
+            if changed:
                 self.db.commit()
                 self.db.refresh(carrier)
             return carrier
@@ -985,10 +986,10 @@ class ShopeeService:
 
             subtotal = round(qtd * preco, 2)
 
-            # Cálculo do IPI do Item com base na alíquota cadastrada no Produto
-            ipi_aliquota = float(getattr(produto, 'ipi_aliquota', 0.0) or 0.0)
-            valor_ipi = round(subtotal * (ipi_aliquota / 100.0), 2)
-            total_com_ipi = round(subtotal + valor_ipi, 2)
+            # Cálculo automático de IPI desativado na importação
+            ipi_aliquota = 0.0
+            valor_ipi = 0.0
+            total_com_ipi = subtotal
 
             peso_unitario = peso_item if peso_item > 0 else float(getattr(produto, 'peso', 0.0) or 0.0)
 
@@ -1014,17 +1015,12 @@ class ShopeeService:
         address = order_data.get('recipient_address', {})
         shipping_fee = float(order_data.get('shipping_fee', 0.0))
 
-        # Cálculo da Média Ponderada da Alíquota de IPI dos itens para incidência no Frete
+        # Cálculo automático de IPI sobre frete desativado na importação
         weighted_ipi_percent = 0.0
-        if total_calculado > 0:
-            soma_ponderada_ipi = sum(it["subtotal"] * it["ipi_aliquota"] for it in itens_erp)
-            weighted_ipi_percent = soma_ponderada_ipi / total_calculado
+        ipi_frete_val = 0.0
+        total_frete_val = round(shipping_fee, 2)
 
-        # IPI sobre Frete e Total do Frete (c/ IPI)
-        ipi_frete_val = round(shipping_fee * (weighted_ipi_percent / 100.0), 2)
-        total_frete_val = round(shipping_fee + ipi_frete_val, 2)
-
-        # Total dos itens com IPI
+        # Total dos itens com IPI (sem IPI automático)
         total_itens_com_ipi = sum(it["total_com_ipi"] for it in itens_erp)
 
         # --- CÁLCULO DE DESCONTOS (PROMOÇÕES E VOUCHERS) ---

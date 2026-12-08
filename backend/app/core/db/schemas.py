@@ -1148,6 +1148,7 @@ class TiktokConfiguracaoBase(BaseModel):
     access_token_expires_at: Optional[datetime] = None
     refresh_token_expires_at: Optional[datetime] = None
     vendedor_padrao_id: Optional[int] = None
+    transportadora_padrao_id: Optional[int] = None
     situacao_pedido_inicial: Optional[PedidoSituacaoEnum] = PedidoSituacaoEnum.orcamento
     caixa_padrao: Optional[str] = None
     filtros_padrao: Optional[Any] = []
@@ -1159,6 +1160,7 @@ class TiktokConfiguracaoUpdate(TiktokConfiguracaoBase):
     app_key: Optional[str] = None
     app_secret: Optional[str] = None
     ambiente: Optional[str] = None
+    transportadora_padrao_id: Optional[int] = None
     caixa_padrao: Optional[str] = None
     filtros_padrao: Optional[Any] = None
 

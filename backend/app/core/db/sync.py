@@ -53,6 +53,7 @@ def run_one_time_id_sequencial_migration(engine: Engine, base):
         ("meli_configuracoes",   "vendedor_padrao_id",                 "cadastros"),
         ("magento_configuracoes","vendedor_padrao_id",                 "cadastros"),
         ("tiktok_configuracoes", "vendedor_padrao_id",                 "cadastros"),
+        ("tiktok_configuracoes", "transportadora_padrao_id",           "cadastros"),
         ("shopee_configuracoes", "vendedor_padrao_id",                 "cadastros"),
         ("usuario_preferencias", "id_usuario",                        "usuarios"),
         ("dashboard_preferencias","id_usuario",                       "usuarios"),

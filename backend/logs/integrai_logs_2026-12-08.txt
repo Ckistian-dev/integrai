@@ -1,0 +1,378 @@
+Notificação (Webhook) recebida da Shopee: {'shop_id': 99999, 'code': 3, 'data': {'ordersn': '241012DCXHJUIKJ', 'status': 'SHIPPED'}}
+HTTP Request: POST http://testserver/api/v1/shopee/webhook "HTTP/1.1 200 OK"
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 2000016238689539
+Criando novo cliente 82969060582 (Raphael Fracassi) para empresa 1
+Novo cliente criado com ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Processando Webhook ML: topic=shipments, resource=/shipments/48619952583, user_id=1017205802 para empresa 1
+Webhook ML Shipment 48619952583: Status=ready_to_ship, Substatus=ready_to_print, OrderID=2000016238689539
+Endereço de entrega do Pedido ERP #1 atualizado a partir do shipment ML.
+Endereço do Cliente ERP #1 atualizado a partir do shipment ML.
+Pedido ERP #1 atualizado via Webhook ML! meli_status_envio=ready_to_ship (ready_to_print)
+Regra ML casou! Campo 'situacao' = 'PedidoSituacaoEnum.despachado' -> Status ML Alvo: 'shipped' (prioridade 30)
+Mapeamento padrão ML aplicado: 'delivered' (situacao='Despachado', status_intelipost='DELIVERED')
+Enviando atualização ao Mercado Livre para pedido ERP #502 -> IDs ML: ['44987654321', "<MagicMock name='mock.meli_pack_id' id='1425406350096'>", '2000015703647253'] | Status ML Alvo: 'delivered'
+Mapeamento padrão ML aplicado: 'delivered' (situacao='Entregue', status_intelipost='')
+Enviando atualização ao Mercado Livre para pedido ERP #501 -> IDs ML: ['44123456789', "<MagicMock name='mock.meli_pack_id' id='1425406350048'>", '2000015711968005'] | Status ML Alvo: 'delivered'
+Processando Webhook ML: topic=shipments, resource=/shipments/48351911188, user_id=None para empresa 1
+Webhook ML Shipment 48351911188: Status=delivered, Substatus=None, OrderID=2000015711968005
+Pedido ERP #601 atualizado via Webhook ML! meli_status_envio=delivered
+Processando Webhook ML: topic=shipments, resource=/shipments/48351911188, user_id=None para empresa 1
+Webhook ML Shipment 48351911188: Status=shipped, Substatus=out_for_delivery, OrderID=2000015711968005
+Pedido ERP #602 atualizado via Webhook ML! meli_status_envio=shipped (out_for_delivery)
+Envio 48351911188 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'delivered' (substatus: 'None')
+Envio 48351911188 já está finalizado como 'delivered' (irreversível). Nenhuma alteração permitida.
+Envio 44556677889 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'shipped' (substatus: 'None')
+POST https://api.mercadolibre.com/v2/shipments/44556677889/seller_notifications | status='delivered', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A compra foi entregue com sucesso ao comprador.', 'date': '2026-12-08T11:29:45.000Z'}, 'status': 'delivered', 'substatus': None}
+Resposta ML V2 (200): {"message": "Notification received"}
+Envio 44556677889 atualizado com sucesso no Mercado Livre para 'delivered' (substatus: None)!
+Envio 44999999999 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'ready_to_ship' (substatus: 'None')
+Envio 44999999999 está em 'ready_to_ship'. Enviando transição preliminar 'shipped' antes da finalização como 'delivered'...
+POST https://api.mercadolibre.com/v2/shipments/44999999999/seller_notifications | status='shipped', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A caminho - Em trânsito', 'date': '2026-12-08T11:27:45.000Z'}, 'status': 'shipped', 'substatus': None}
+Resposta ML V2 (200): {"message": "OK"}
+POST https://api.mercadolibre.com/v2/shipments/44999999999/seller_notifications | status='delivered', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A compra foi entregue com sucesso ao comprador.', 'date': '2026-12-08T11:29:45.000Z'}, 'status': 'delivered', 'substatus': None}
+Resposta ML V2 (200): {"message": "OK"}
+Envio 44999999999 atualizado com sucesso no Mercado Livre para 'delivered' (substatus: None)!
+Erro ao salvar meli_historico no pedido #8989: db error
+Enviando dados de rastreio para Mercado Livre (['48500000001', '2000019500000001']): URL='https://status.ondeestameupedido.com/tracking/xyz', Código='TRK9100'
+Resolvendo estrutura de IDs ML para: 48500000001
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+POST https://api.mercadolibre.com/v2/shipments/48500000001/seller_notifications (tracking update) -> 201: {"id":"msg1"}
+POST https://api.mercadolibre.com/messages/packs/2000019500000001/sellers/1017205802?tag=post_sale -> 201: {"id":"msg1"}
+Resolvendo estrutura de IDs ML para: 2000019500000001
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+Enviando dados de rastreio para Mercado Livre (['48500000002', '2000019500000002']): URL='https://status.ondeestameupedido.com/tracking/abc', Código='TRK9101'
+Resolvendo estrutura de IDs ML para: 48500000002
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+POST https://api.mercadolibre.com/v2/shipments/48500000001/seller_notifications (tracking update) -> 400: {"error":"bad_request"}
+POST https://api.mercadolibre.com/messages/packs/2000019500000001/sellers/1017205802?tag=post_sale -> 400: {"error":"bad_request"}
+Resolvendo estrutura de IDs ML para: 2000019500000002
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+Regra ML casou! Campo 'status_intelipost' = 'Averiguar falha na entrega' -> Status ML Alvo: 'receiver_absent' (prioridade 32)
+Enviando atualização ao Mercado Livre para pedido ERP #9014 -> IDs ML: ['48484891463', "<MagicMock name='mock.meli_pack_id' id='1425406878992'>", '2000019460992202'] | Status ML Alvo: 'receiver_absent'
+Enviando atualização ao Mercado Livre para pedido ERP #9014 -> IDs ML: ['48484891463', "<MagicMock name='mock.meli_pack_id' id='1425406878992'>", '2000019460992202'] | Status ML Alvo: 'shipped'
+Envio 48000000001 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'ready_to_ship' (substatus: 'None')
+Envio 48000000001 está em 'ready_to_ship'. Enviando transição preliminar 'shipped' antes da finalização como 'delivered'...
+POST https://api.mercadolibre.com/v2/shipments/48000000001/seller_notifications | status='shipped', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A caminho - Em trânsito', 'date': '2026-12-08T11:27:45.000Z'}, 'status': 'shipped', 'substatus': None}
+Resposta ML V2 (400): {"message":"cannot transition to delivered"}
+Falha na transição preliminar 'shipped' antes de 'delivered' no envio 48000000001: {'message': 'cannot transition to delivered'}
+Iniciando upload de XML para pedido ML 200001
+Tentando upload XML Mercado Livre com IDs: shipment_id=48500, pack_id=None, order_id=200001
+❌ Todas as tentativas de upload de XML para o pedido ML 200001 falharam. Detalhes: Raw application/xml (400): {"message":"Shipment status is wrong"} | Raw text/xml (400): {"message":"Shipment status is wrong"}
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido Magento 000001870
+Exceção ao buscar cliente por e-mail hzibetti@gmail.com no Magento: Only unicode objects are escapable. Got {} of type <class 'dict'>.
+IE encontrada via SEFAZ para CNPJ 33615973000194 (PR): 9081417927 (cSit=1)
+Criando novo cliente 33615973000194 para empresa 3
+Novo cliente criado com ID ERP: None (IE: 9081417927, Indicador IE: CadastroIndicadorIEEnum.contribuinte_icms)
+Buscando ou criando cliente para o pedido Magento 000001870
+IE encontrada via SEFAZ para CNPJ 33615973000194 (PR): 9081417927 (cSit=1)
+Cliente 33615973000194 já existe no ERP para empresa 3
+Cliente #5656 atualizado com IE 9081417927 e Indicador IE CadastroIndicadorIEEnum.contribuinte_icms
+Buscando ou criando cliente para o pedido Magento 000001880
+Criando novo cliente 61027898000186 para empresa 3
+Novo cliente criado com ID ERP: None (IE: ISENTO, Indicador IE: CadastroIndicadorIEEnum.isento)
+Buscando ou criando cliente para o pedido Magento 000001881
+Cliente 61027898000186 já existe no ERP para empresa 3
+Cliente #777 atualizado com IE ISENTO e Indicador IE CadastroIndicadorIEEnum.isento
+Iniciando importação do pedido Magento 9902 para empresa 3
+Buscando ou criando cliente para o pedido Magento 000009902
+Cliente 00000000000 já existe no ERP para empresa 3
+Salvando pedido Magento 9902 no ERP para empresa 3
+Pedido Magento 9902 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Magento 9901 para empresa 3
+Buscando ou criando cliente para o pedido Magento 000009901
+Cliente 00000000000 já existe no ERP para empresa 3
+Salvando pedido Magento 9901 no ERP para empresa 3
+Pedido Magento 9901 importado com sucesso. ID ERP: 1
+[2026-12-08 08:30:01.081] [INFO] [Integracoes:Tiktok:authenticate] [STATUS_SUCCESS] - Autenticação TikTok Shop realizada com sucesso | id_empresa: 1
+[2026-12-08 08:30:01.085] [INFO] [Integracoes:Tiktok:refresh_access_token] [STATUS_SUCCESS] - Token TikTok Shop renovado com sucesso | id_empresa: 1
+[2026-12-08 08:30:01.088] [ERROR] [Integracoes:Tiktok:refresh_access_token] [ERR_TIKTOK_AUTH_FAILED] - Refresh token do TikTok Shop ausente | id_empresa: 1
+[2026-12-08 08:30:01.093] [INFO] [Integracoes:Tiktok:refresh_access_token] [STATUS_SUCCESS] - Token TikTok Shop renovado com sucesso | id_empresa: 1
+[2026-12-08 08:30:01.097] [INFO] [Integracoes:Tiktok:refresh_access_token] [STATUS_SUCCESS] - Token TikTok Shop renovado com sucesso | id_empresa: 1
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Iniciando importação do pedido Tiktok TT-999 para empresa 1
+[2026-12-08 08:30:01.934] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-999 importado com sucesso | id_empresa: 1 | order_id: TT-999 | pedido_id: 99
+[2026-12-08 08:30:01.939] [WARNING] [Integracoes:Tiktok:process_webhook] [ERR_TIKTOK_AUTH_FAILED] - Assinatura do webhook TikTok Shop inválida | shop_id: shop_555 | id_empresa: 1
+[2026-12-08 08:30:01.941] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_555 | order_id: TT-555 | event_type: 1 | tts_notification_id: notif_001
+[2026-12-08 08:30:01.942] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_IGNORED_DUPLICATE] - Webhook duplicado ignorado: notif_001 | shop_id: shop_555 | order_id: TT-555 | tts_notification_id: notif_001
+[2026-12-08 08:30:01.951] [WARNING] [Integracoes:Tiktok:process_webhook] [ERR_TIKTOK_AUTH_FAILED] - Assinatura do webhook TikTok Shop inválida | shop_id: shop_ep_1 | id_empresa: 1
+HTTP Request: POST http://testserver/tiktok/webhook "HTTP/1.1 401 Unauthorized"
+[2026-12-08 08:30:01.964] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_ep_1 | order_id: TT-EP-1 | event_type: 1 | tts_notification_id: notif_ep_001
+HTTP Request: POST http://testserver/tiktok/webhook "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/sync "HTTP/1.1 403 Forbidden"
+[2026-12-08 08:30:01.988] [INFO] [Integracoes:Tiktok:sync_tiktok] [STATUS_SUCCESS] - Sincronização TikTok Shop concluída (1 loja(s)). | id_empresa: 1 | shops_count: 1
+HTTP Request: POST http://testserver/tiktok/sync "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/teste-conexao "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/teste-conexao "HTTP/1.1 200 OK"
+[2026-12-08 08:30:02.009] [INFO] [Integracoes:Tiktok:testar_conexao_tiktok] [STATUS_SUCCESS] - Conexão ativa verificada (1 loja(s)). | id_empresa: 1 | shops_count: 1
+HTTP Request: POST http://testserver/tiktok/teste-conexao "HTTP/1.1 200 OK"
+Iniciando importação do pedido Tiktok TT-PKG-1 para empresa 1
+[2026-12-08 08:30:03.044] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-PKG-1 importado com sucesso | id_empresa: 1 | order_id: TT-PKG-1 | pedido_id: 101
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=payment_amount, sort_order=asc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=payment_amount, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=asc)
+HTTP Request: GET http://testserver/tiktok/pedidos "HTTP/1.1 403 Forbidden"
+HTTP Request: GET http://testserver/tiktok/pedidos?skip=5&limit=20&sort_by=payment_amount&sort_order=asc&search_term=PIX "HTTP/1.1 200 OK"
+[2026-12-08 08:30:03.203] [INFO] [Integracoes:Tiktok:disconnect] [STATUS_SUCCESS] - Conexão TikTok Shop desconectada | id_empresa: 1
+[2026-12-08 08:30:03.230] [INFO] [Integracoes:Tiktok:disconnect] [STATUS_SUCCESS] - Conexão TikTok Shop desconectada | id_empresa: 1
+[2026-12-08 08:30:03.230] [INFO] [Integracoes:Tiktok:disconnect_tiktok] [STATUS_SUCCESS] - Conexão com o TikTok Shop desfeita com sucesso. | id_empresa: 1
+HTTP Request: DELETE http://testserver/tiktok/connection "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/auth "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/auth "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/auth "HTTP/1.1 400 Bad Request"
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-1
+[2026-12-08 08:30:03.260] [INFO] [Integracoes:Tiktok:upload_xml] [STATUS_SUCCESS] - XML da NF-e transmitido com sucesso para o TikTok Shop! | id_empresa: 1 | order_id: TT-XML-1 | package_ids: ['PKG_RESOLVED_1']
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-2
+[2026-12-08 08:30:03.262] [INFO] [Integracoes:Tiktok:upload_xml] [STATUS_SUCCESS] - XML já constava enviado no TikTok Shop. | id_empresa: 1 | order_id: TT-XML-2 | package_ids: ['PKG_EXIST_2']
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-3
+[2026-12-08 08:30:03.264] [ERROR] [Integracoes:Tiktok:upload_xml] [ERR_TIKTOK_API_ERROR] - Erro ao transmitir XML para TikTok Shop (Pedido TT-XML-3): 21001028: Invalid XML format | id_empresa: 1 | order_id: TT-XML-3 | errors: [{'code': 21001028, 'message': 'Invalid XML format'}]
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-4
+HTTP Request: POST http://testserver/tiktok/pedidos/999/enviar-xml "HTTP/1.1 404 Not Found"
+HTTP Request: POST http://testserver/tiktok/pedidos/10/enviar-xml "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/pedidos/11/enviar-xml "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/pedidos/12/enviar-xml "HTTP/1.1 200 OK"
+[2026-12-08 08:30:03.319] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_inv_1 | order_id: TT123 | event_type: 36 | tts_notification_id: notif_inv_1
+[2026-12-08 08:30:03.320] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_inv_1 | order_id: TT123 | event_type: 36 | tts_notification_id: notif_inv_2
+Listando pedidos Tiktok Shop para empresa 1 (limit=2, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=1, offset=0, sort_by=create_time, sort_order=desc)
+Iniciando importação do pedido Tiktok 587644593307879338 para empresa 1
+[2026-12-08 08:30:03.332] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok 587644593307879338 importado com sucesso | id_empresa: 1 | order_id: 587644593307879338 | pedido_id: 200
+Iniciando importação do pedido Tiktok 587625113231001158 para empresa 1
+[2026-12-08 08:30:03.336] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok 587625113231001158 importado com sucesso | id_empresa: 1 | order_id: 587625113231001158 | pedido_id: 200
+Iniciando importação do pedido Tiktok TT-ERR-1 para empresa 1
+[2026-12-08 08:30:05.152] [ERROR] [Integracoes:Tiktok:import_order] [ERR_TIKTOK_ORDER_SYNC_FAILED] - Erro ao importar pedido Tiktok TT-ERR-1 | id_empresa: 1 | order_id: TT-ERR-1
+  -> Exceção capturada: RuntimeError: DB truncation error
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\tiktok_service.py", line 1356, in import_order
+    cliente_erp = self._find_or_create_customer(order_data, parsed_address=parsed_address)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\tiktok_service.py", line 1823, in _find_or_create_customer
+    self.db.commit()
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1198, in _execute_mock_call
+    raise effect
+RuntimeError: DB truncation error
+Iniciando importação do pedido Tiktok TT-GRP-1 para empresa 1
+[2026-12-08 08:30:05.168] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-GRP-1 importado com sucesso | id_empresa: 1 | order_id: TT-GRP-1 | pedido_id: 500
+Iniciando importação do pedido Tiktok TT-CC-1 para empresa 1
+[2026-12-08 08:30:05.184] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-CC-1 importado com sucesso | id_empresa: 1 | order_id: TT-CC-1 | pedido_id: 777
+Notificação (Webhook) recebida da Shopee: {'shop_id': 99999, 'code': 3, 'data': {'ordersn': '241012DCXHJUIKJ', 'status': 'SHIPPED'}}
+HTTP Request: POST http://testserver/api/v1/shopee/webhook "HTTP/1.1 200 OK"
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 2000016238689539
+Criando novo cliente 82969060582 (Raphael Fracassi) para empresa 1
+Novo cliente criado com ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Processando Webhook ML: topic=shipments, resource=/shipments/48619952583, user_id=1017205802 para empresa 1
+Webhook ML Shipment 48619952583: Status=ready_to_ship, Substatus=ready_to_print, OrderID=2000016238689539
+Endereço de entrega do Pedido ERP #1 atualizado a partir do shipment ML.
+Endereço do Cliente ERP #1 atualizado a partir do shipment ML.
+Pedido ERP #1 atualizado via Webhook ML! meli_status_envio=ready_to_ship (ready_to_print)
+Regra ML casou! Campo 'situacao' = 'PedidoSituacaoEnum.despachado' -> Status ML Alvo: 'shipped' (prioridade 30)
+Mapeamento padrão ML aplicado: 'delivered' (situacao='Despachado', status_intelipost='DELIVERED')
+Enviando atualização ao Mercado Livre para pedido ERP #502 -> IDs ML: ['44987654321', "<MagicMock name='mock.meli_pack_id' id='1702394027552'>", '2000015703647253'] | Status ML Alvo: 'delivered'
+Mapeamento padrão ML aplicado: 'delivered' (situacao='Entregue', status_intelipost='')
+Enviando atualização ao Mercado Livre para pedido ERP #501 -> IDs ML: ['44123456789', "<MagicMock name='mock.meli_pack_id' id='1702394027504'>", '2000015711968005'] | Status ML Alvo: 'delivered'
+Processando Webhook ML: topic=shipments, resource=/shipments/48351911188, user_id=None para empresa 1
+Webhook ML Shipment 48351911188: Status=delivered, Substatus=None, OrderID=2000015711968005
+Pedido ERP #601 atualizado via Webhook ML! meli_status_envio=delivered
+Processando Webhook ML: topic=shipments, resource=/shipments/48351911188, user_id=None para empresa 1
+Webhook ML Shipment 48351911188: Status=shipped, Substatus=out_for_delivery, OrderID=2000015711968005
+Pedido ERP #602 atualizado via Webhook ML! meli_status_envio=shipped (out_for_delivery)
+Envio 48351911188 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'delivered' (substatus: 'None')
+Envio 48351911188 já está finalizado como 'delivered' (irreversível). Nenhuma alteração permitida.
+Envio 44556677889 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'shipped' (substatus: 'None')
+POST https://api.mercadolibre.com/v2/shipments/44556677889/seller_notifications | status='delivered', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A compra foi entregue com sucesso ao comprador.', 'date': '2026-12-08T11:30:58.000Z'}, 'status': 'delivered', 'substatus': None}
+Resposta ML V2 (200): {"message": "Notification received"}
+Envio 44556677889 atualizado com sucesso no Mercado Livre para 'delivered' (substatus: None)!
+Envio 44999999999 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'ready_to_ship' (substatus: 'None')
+Envio 44999999999 está em 'ready_to_ship'. Enviando transição preliminar 'shipped' antes da finalização como 'delivered'...
+POST https://api.mercadolibre.com/v2/shipments/44999999999/seller_notifications | status='shipped', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A caminho - Em trânsito', 'date': '2026-12-08T11:28:58.000Z'}, 'status': 'shipped', 'substatus': None}
+Resposta ML V2 (200): {"message": "OK"}
+POST https://api.mercadolibre.com/v2/shipments/44999999999/seller_notifications | status='delivered', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A compra foi entregue com sucesso ao comprador.', 'date': '2026-12-08T11:30:58.000Z'}, 'status': 'delivered', 'substatus': None}
+Resposta ML V2 (200): {"message": "OK"}
+Envio 44999999999 atualizado com sucesso no Mercado Livre para 'delivered' (substatus: None)!
+Erro ao salvar meli_historico no pedido #8989: db error
+Enviando dados de rastreio para Mercado Livre (['48500000001', '2000019500000001']): URL='https://status.ondeestameupedido.com/tracking/xyz', Código='TRK9100'
+Resolvendo estrutura de IDs ML para: 48500000001
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+POST https://api.mercadolibre.com/v2/shipments/48500000001/seller_notifications (tracking update) -> 201: {"id":"msg1"}
+POST https://api.mercadolibre.com/messages/packs/2000019500000001/sellers/1017205802?tag=post_sale -> 201: {"id":"msg1"}
+Resolvendo estrutura de IDs ML para: 2000019500000001
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+Enviando dados de rastreio para Mercado Livre (['48500000002', '2000019500000002']): URL='https://status.ondeestameupedido.com/tracking/abc', Código='TRK9101'
+Resolvendo estrutura de IDs ML para: 48500000002
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+POST https://api.mercadolibre.com/v2/shipments/48500000001/seller_notifications (tracking update) -> 400: {"error":"bad_request"}
+POST https://api.mercadolibre.com/messages/packs/2000019500000001/sellers/1017205802?tag=post_sale -> 400: {"error":"bad_request"}
+Resolvendo estrutura de IDs ML para: 2000019500000002
+IDs resolvidos via Order: {'order_id': '2000019500000001', 'pack_id': None, 'shipment_id': '48500000001'}
+Regra ML casou! Campo 'status_intelipost' = 'Averiguar falha na entrega' -> Status ML Alvo: 'receiver_absent' (prioridade 32)
+Enviando atualização ao Mercado Livre para pedido ERP #9014 -> IDs ML: ['48484891463', "<MagicMock name='mock.meli_pack_id' id='1702394542608'>", '2000019460992202'] | Status ML Alvo: 'receiver_absent'
+Enviando atualização ao Mercado Livre para pedido ERP #9014 -> IDs ML: ['48484891463', "<MagicMock name='mock.meli_pack_id' id='1702394542608'>", '2000019460992202'] | Status ML Alvo: 'shipped'
+Envio 48000000001 - Mode: 'me1' | Logistic Type: '' | Site: 'MLB' | Status ML Atual: 'ready_to_ship' (substatus: 'None')
+Envio 48000000001 está em 'ready_to_ship'. Enviando transição preliminar 'shipped' antes da finalização como 'delivered'...
+POST https://api.mercadolibre.com/v2/shipments/48000000001/seller_notifications | status='shipped', substatus=None | Body: {'payload': {'service_id': 11, 'comment': 'A caminho - Em trânsito', 'date': '2026-12-08T11:28:58.000Z'}, 'status': 'shipped', 'substatus': None}
+Resposta ML V2 (400): {"message":"cannot transition to delivered"}
+Falha na transição preliminar 'shipped' antes de 'delivered' no envio 48000000001: {'message': 'cannot transition to delivered'}
+Iniciando upload de XML para pedido ML 200001
+Tentando upload XML Mercado Livre com IDs: shipment_id=48500, pack_id=None, order_id=200001
+❌ Todas as tentativas de upload de XML para o pedido ML 200001 falharam. Detalhes: Raw application/xml (400): {"message":"Shipment status is wrong"} | Raw text/xml (400): {"message":"Shipment status is wrong"}
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido Magento 000001870
+Exceção ao buscar cliente por e-mail hzibetti@gmail.com no Magento: Only unicode objects are escapable. Got {} of type <class 'dict'>.
+IE encontrada via SEFAZ para CNPJ 33615973000194 (PR): 9081417927 (cSit=1)
+Criando novo cliente 33615973000194 para empresa 3
+Novo cliente criado com ID ERP: None (IE: 9081417927, Indicador IE: CadastroIndicadorIEEnum.contribuinte_icms)
+Buscando ou criando cliente para o pedido Magento 000001870
+IE encontrada via SEFAZ para CNPJ 33615973000194 (PR): 9081417927 (cSit=1)
+Cliente 33615973000194 já existe no ERP para empresa 3
+Cliente #5656 atualizado com IE 9081417927 e Indicador IE CadastroIndicadorIEEnum.contribuinte_icms
+Buscando ou criando cliente para o pedido Magento 000001880
+Criando novo cliente 61027898000186 para empresa 3
+Novo cliente criado com ID ERP: None (IE: ISENTO, Indicador IE: CadastroIndicadorIEEnum.isento)
+Buscando ou criando cliente para o pedido Magento 000001881
+Cliente 61027898000186 já existe no ERP para empresa 3
+Cliente #777 atualizado com IE ISENTO e Indicador IE CadastroIndicadorIEEnum.isento
+Iniciando importação do pedido Magento 9902 para empresa 3
+Buscando ou criando cliente para o pedido Magento 000009902
+Cliente 00000000000 já existe no ERP para empresa 3
+Salvando pedido Magento 9902 no ERP para empresa 3
+Pedido Magento 9902 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Magento 9901 para empresa 3
+Buscando ou criando cliente para o pedido Magento 000009901
+Cliente 00000000000 já existe no ERP para empresa 3
+Salvando pedido Magento 9901 no ERP para empresa 3
+Pedido Magento 9901 importado com sucesso. ID ERP: 1
+[2026-12-08 08:31:13.914] [INFO] [Integracoes:Tiktok:authenticate] [STATUS_SUCCESS] - Autenticação TikTok Shop realizada com sucesso | id_empresa: 1
+[2026-12-08 08:31:13.919] [INFO] [Integracoes:Tiktok:refresh_access_token] [STATUS_SUCCESS] - Token TikTok Shop renovado com sucesso | id_empresa: 1
+[2026-12-08 08:31:13.921] [ERROR] [Integracoes:Tiktok:refresh_access_token] [ERR_TIKTOK_AUTH_FAILED] - Refresh token do TikTok Shop ausente | id_empresa: 1
+[2026-12-08 08:31:13.926] [INFO] [Integracoes:Tiktok:refresh_access_token] [STATUS_SUCCESS] - Token TikTok Shop renovado com sucesso | id_empresa: 1
+[2026-12-08 08:31:13.930] [INFO] [Integracoes:Tiktok:refresh_access_token] [STATUS_SUCCESS] - Token TikTok Shop renovado com sucesso | id_empresa: 1
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Iniciando importação do pedido Tiktok TT-999 para empresa 1
+[2026-12-08 08:31:14.638] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-999 importado com sucesso | id_empresa: 1 | order_id: TT-999 | pedido_id: 99
+[2026-12-08 08:31:14.643] [WARNING] [Integracoes:Tiktok:process_webhook] [ERR_TIKTOK_AUTH_FAILED] - Assinatura do webhook TikTok Shop inválida | shop_id: shop_555 | id_empresa: 1
+[2026-12-08 08:31:14.645] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_555 | order_id: TT-555 | event_type: 1 | tts_notification_id: notif_001
+[2026-12-08 08:31:14.646] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_IGNORED_DUPLICATE] - Webhook duplicado ignorado: notif_001 | shop_id: shop_555 | order_id: TT-555 | tts_notification_id: notif_001
+[2026-12-08 08:31:14.654] [WARNING] [Integracoes:Tiktok:process_webhook] [ERR_TIKTOK_AUTH_FAILED] - Assinatura do webhook TikTok Shop inválida | shop_id: shop_ep_1 | id_empresa: 1
+HTTP Request: POST http://testserver/tiktok/webhook "HTTP/1.1 401 Unauthorized"
+[2026-12-08 08:31:14.661] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_ep_1 | order_id: TT-EP-1 | event_type: 1 | tts_notification_id: notif_ep_001
+HTTP Request: POST http://testserver/tiktok/webhook "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/sync "HTTP/1.1 403 Forbidden"
+[2026-12-08 08:31:14.679] [INFO] [Integracoes:Tiktok:sync_tiktok] [STATUS_SUCCESS] - Sincronização TikTok Shop concluída (1 loja(s)). | id_empresa: 1 | shops_count: 1
+HTTP Request: POST http://testserver/tiktok/sync "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/teste-conexao "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/teste-conexao "HTTP/1.1 200 OK"
+[2026-12-08 08:31:14.696] [INFO] [Integracoes:Tiktok:testar_conexao_tiktok] [STATUS_SUCCESS] - Conexão ativa verificada (1 loja(s)). | id_empresa: 1 | shops_count: 1
+HTTP Request: POST http://testserver/tiktok/teste-conexao "HTTP/1.1 200 OK"
+Iniciando importação do pedido Tiktok TT-PKG-1 para empresa 1
+[2026-12-08 08:31:15.421] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-PKG-1 importado com sucesso | id_empresa: 1 | order_id: TT-PKG-1 | pedido_id: 101
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=payment_amount, sort_order=asc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=payment_amount, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=asc)
+HTTP Request: GET http://testserver/tiktok/pedidos "HTTP/1.1 403 Forbidden"
+HTTP Request: GET http://testserver/tiktok/pedidos?skip=5&limit=20&sort_by=payment_amount&sort_order=asc&search_term=PIX "HTTP/1.1 200 OK"
+[2026-12-08 08:31:15.548] [INFO] [Integracoes:Tiktok:disconnect] [STATUS_SUCCESS] - Conexão TikTok Shop desconectada | id_empresa: 1
+[2026-12-08 08:31:15.555] [INFO] [Integracoes:Tiktok:disconnect] [STATUS_SUCCESS] - Conexão TikTok Shop desconectada | id_empresa: 1
+[2026-12-08 08:31:15.555] [INFO] [Integracoes:Tiktok:disconnect_tiktok] [STATUS_SUCCESS] - Conexão com o TikTok Shop desfeita com sucesso. | id_empresa: 1
+HTTP Request: DELETE http://testserver/tiktok/connection "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/tiktok/auth "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/auth "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/auth "HTTP/1.1 400 Bad Request"
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=10, offset=0, sort_by=create_time, sort_order=desc)
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-1
+[2026-12-08 08:31:15.581] [INFO] [Integracoes:Tiktok:upload_xml] [STATUS_SUCCESS] - XML da NF-e transmitido com sucesso para o TikTok Shop! | id_empresa: 1 | order_id: TT-XML-1 | package_ids: ['PKG_RESOLVED_1']
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-2
+[2026-12-08 08:31:15.583] [INFO] [Integracoes:Tiktok:upload_xml] [STATUS_SUCCESS] - XML já constava enviado no TikTok Shop. | id_empresa: 1 | order_id: TT-XML-2 | package_ids: ['PKG_EXIST_2']
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-3
+[2026-12-08 08:31:15.585] [ERROR] [Integracoes:Tiktok:upload_xml] [ERR_TIKTOK_API_ERROR] - Erro ao transmitir XML para TikTok Shop (Pedido TT-XML-3): 21001028: Invalid XML format | id_empresa: 1 | order_id: TT-XML-3 | errors: [{'code': 21001028, 'message': 'Invalid XML format'}]
+Iniciando transmissão de XML da NF-e para o pedido TikTok TT-XML-4
+HTTP Request: POST http://testserver/tiktok/pedidos/999/enviar-xml "HTTP/1.1 404 Not Found"
+HTTP Request: POST http://testserver/tiktok/pedidos/10/enviar-xml "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/pedidos/11/enviar-xml "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/tiktok/pedidos/12/enviar-xml "HTTP/1.1 200 OK"
+[2026-12-08 08:31:15.641] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_inv_1 | order_id: TT123 | event_type: 36 | tts_notification_id: notif_inv_1
+[2026-12-08 08:31:15.642] [INFO] [Integracoes:Tiktok:process_webhook] [STATUS_SUCCESS] - Webhook TikTok Shop processado com sucesso | shop_id: shop_inv_1 | order_id: TT123 | event_type: 36 | tts_notification_id: notif_inv_2
+Listando pedidos Tiktok Shop para empresa 1 (limit=2, offset=0, sort_by=create_time, sort_order=desc)
+Listando pedidos Tiktok Shop para empresa 1 (limit=1, offset=0, sort_by=create_time, sort_order=desc)
+Iniciando importação do pedido Tiktok 587644593307879338 para empresa 1
+[2026-12-08 08:31:15.653] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok 587644593307879338 importado com sucesso | id_empresa: 1 | order_id: 587644593307879338 | pedido_id: 200
+Iniciando importação do pedido Tiktok 587625113231001158 para empresa 1
+[2026-12-08 08:31:15.656] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok 587625113231001158 importado com sucesso | id_empresa: 1 | order_id: 587625113231001158 | pedido_id: 200
+Iniciando importação do pedido Tiktok TT-ERR-1 para empresa 1
+[2026-12-08 08:31:17.019] [ERROR] [Integracoes:Tiktok:import_order] [ERR_TIKTOK_ORDER_SYNC_FAILED] - Erro ao importar pedido Tiktok TT-ERR-1 | id_empresa: 1 | order_id: TT-ERR-1
+  -> Exceção capturada: RuntimeError: DB truncation error
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\tiktok_service.py", line 1356, in import_order
+    cliente_erp = self._find_or_create_customer(order_data, parsed_address=parsed_address)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\tiktok_service.py", line 1823, in _find_or_create_customer
+    self.db.commit()
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1198, in _execute_mock_call
+    raise effect
+RuntimeError: DB truncation error
+Iniciando importação do pedido Tiktok TT-GRP-1 para empresa 1
+[2026-12-08 08:31:17.033] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-GRP-1 importado com sucesso | id_empresa: 1 | order_id: TT-GRP-1 | pedido_id: 500
+Iniciando importação do pedido Tiktok TT-CC-1 para empresa 1
+[2026-12-08 08:31:17.046] [INFO] [Integracoes:Tiktok:import_order] [STATUS_SUCCESS] - Pedido Tiktok TT-CC-1 importado com sucesso | id_empresa: 1 | order_id: TT-CC-1 | pedido_id: 777

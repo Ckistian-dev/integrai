@@ -11,6 +11,7 @@ import { toast } from 'react-toastify';
 import { MODULE_MAP, HUMAN_MODEL_NAMES, Breadcrumb } from '../components/layout/breadcrumbUtils';
 import { isValidCpf, isValidCnpj } from '../utils/validators';
 import { isValidCepFormat, lookupCepAddress, applyCepAddressToFormData } from '../utils/cepLookup';
+import { isPedidoImportado } from '../utils/pedidoCalculos';
 
 const GenericForm = ({ modelName: propModelName, propId }) => {
   const { modelName: paramModelName, id: paramId } = useParams();
@@ -317,6 +318,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
   // useEffect para cálculo automático de totais (Pedidos)
   useEffect(() => {
     if (modelName === 'pedidos') {
+      const isImportedOrder = isPedidoImportado(formData);
       const items = formData.itens || [];
       const desconto = Number(formData.desconto) || 0;
       const frete = Number(formData.valor_frete) || 0;
@@ -329,8 +331,13 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
         // Se o item já tiver o total calculado (com IPI), usa ele, 
         // senão calcula: (qtd * preco) + IPI
         const subtotal = qtd * preco;
-        const valorIpi = Number(item.valor_ipi) || (subtotal * (ipiAliquota / 100));
-        const totalItem = (item.total_com_ipi !== undefined && item.total_com_ipi !== null) ? Number(item.total_com_ipi) : (subtotal + valorIpi);
+        const valorIpi = isImportedOrder
+          ? (Number(item.valor_ipi) || 0)
+          : (Number(item.valor_ipi) || (subtotal * (ipiAliquota / 100)));
+        const hasTotalComIpi = item.total_com_ipi !== undefined && item.total_com_ipi !== null && item.total_com_ipi !== '';
+        const totalItem = hasTotalComIpi && !(isImportedOrder && Number(item.total_com_ipi) === 0 && subtotal > 0)
+          ? Number(item.total_com_ipi)
+          : (subtotal + valorIpi);
 
         return acc + totalItem;
       }, 0);
@@ -343,42 +350,51 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
       }, 0);
       const totalPesoFormatted = parseFloat(totalPeso.toFixed(3));
 
-      // Cálculo da Porcentagem Média de IPI dos Itens
-      let somaPonderadaIpi = 0;
-      let totalValorItens = 0;
-
-      items.forEach((item) => {
-        const qtd = Number(item.quantidade) || 0;
-        const preco = Number(item.valor_unitario) || 0;
-        const totalItem = qtd * preco;
-        const ipi = Number(item.ipi_aliquota) || 0;
-
-        somaPonderadaIpi += totalItem * ipi;
-        totalValorItens += totalItem;
-      });
-
-      let weightedIpiPercent = 0;
-      if (totalValorItens > 0) {
-        weightedIpiPercent = somaPonderadaIpi / totalValorItens;
-      }
-
       // Lógica Bidirecional: Base -> Total OU Total -> Base
       let newValorFrete = Number(formData.valor_frete) || 0;
       let newTotalFrete = Number(formData.total_frete) || 0;
       let newIpiFreteValor = 0;
 
-      if (lastEditedField.current === 'total_frete') {
-        // Cálculo Reverso: Usuário digitou o Total, calculamos a Base
-        // Total = Base * (1 + IPI%)  =>  Base = Total / (1 + IPI%)
-        const divisor = 1 + (weightedIpiPercent / 100);
-        if (divisor !== 0) {
-          newValorFrete = newTotalFrete / divisor;
+      if (isImportedOrder) {
+        newIpiFreteValor = Number(formData.ipi_frete) || 0;
+        if (lastEditedField.current === 'total_frete') {
+          newValorFrete = Math.max(0, newTotalFrete - newIpiFreteValor);
+        } else {
+          newTotalFrete = newValorFrete + newIpiFreteValor;
         }
-        newIpiFreteValor = newTotalFrete - newValorFrete;
       } else {
-        // Cálculo Normal: Usuário digitou a Base (ou itens mudaram), calculamos o Total
-        newIpiFreteValor = newValorFrete * (weightedIpiPercent / 100);
-        newTotalFrete = newValorFrete + newIpiFreteValor;
+        // Cálculo da Porcentagem Média de IPI dos Itens
+        let somaPonderadaIpi = 0;
+        let totalValorItens = 0;
+
+        items.forEach((item) => {
+          const qtd = Number(item.quantidade) || 0;
+          const preco = Number(item.valor_unitario) || 0;
+          const totalItem = qtd * preco;
+          const ipi = Number(item.ipi_aliquota) || 0;
+
+          somaPonderadaIpi += totalItem * ipi;
+          totalValorItens += totalItem;
+        });
+
+        let weightedIpiPercent = 0;
+        if (totalValorItens > 0) {
+          weightedIpiPercent = somaPonderadaIpi / totalValorItens;
+        }
+
+        if (lastEditedField.current === 'total_frete') {
+          // Cálculo Reverso: Usuário digitou o Total, calculamos a Base
+          // Total = Base * (1 + IPI%)  =>  Base = Total / (1 + IPI%)
+          const divisor = 1 + (weightedIpiPercent / 100);
+          if (divisor !== 0) {
+            newValorFrete = newTotalFrete / divisor;
+          }
+          newIpiFreteValor = newTotalFrete - newValorFrete;
+        } else {
+          // Cálculo Normal: Usuário digitou a Base (ou itens mudaram), calculamos o Total
+          newIpiFreteValor = newValorFrete * (weightedIpiPercent / 100);
+          newTotalFrete = newValorFrete + newIpiFreteValor;
+        }
       }
 
       // Arredondamentos
@@ -425,7 +441,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
         }));
       }
     }
-  }, [formData.itens, formData.desconto, formData.valor_frete, modelName, formData.total, formData.total_desconto, formData.volumes_peso_bruto, formData.volumes_peso_liquido, formData.ipi_frete, formData.total_frete]);
+  }, [formData.itens, formData.desconto, formData.valor_frete, modelName, formData.total, formData.total_desconto, formData.volumes_peso_bruto, formData.volumes_peso_liquido, formData.ipi_frete, formData.total_frete, formData.origem_venda, formData.shopee_order_sn, formData.meli_order_id, formData.meli_pack_id, formData.meli_shipment_id, formData.tiktok_order_id, formData.magento_order_id]);
 
   // useEffect loadFormContent (MODIFICADO para usar 'tabs' na inicialização e suportar duplicação)
   useEffect(() => {

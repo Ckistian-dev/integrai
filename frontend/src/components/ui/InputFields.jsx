@@ -4,6 +4,12 @@ import AsyncSelect from 'react-select/async';
 import Select from 'react-select';
 import CreatableSelect from 'react-select/creatable';
 import api from '../../api/axiosConfig';
+import {
+  isPedidoImportado,
+  recalcularItemPedido,
+  recalcularItemPorTotal,
+  recalcularItemPorValorIpi,
+} from '../../utils/pedidoCalculos';
 
 import IMask from 'imask';
 import { IMaskMixin, IMaskInput } from 'react-imask';
@@ -360,6 +366,7 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
   const items = Array.isArray(value) ? value : [];
 
   const isComplemento = formData?.tipo_operacao === 'complemento' || formData?.tipo_operacao === 'Complementar';
+  const isImportedOrder = isPedidoImportado(formData);
 
   const [expandedItems, setExpandedItems] = useState({});
   const [focusedInput, setFocusedInput] = useState(null);
@@ -377,78 +384,14 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
     setExpandedItems(prev => ({ ...prev, [index]: !prev[index] }));
   };
 
-  const calculateTotals = (item) => {
-    if (isComplemento) {
-      return item;
-    }
-    const unitPrice = Number(item.valor_unitario || 0);
-    if (!unitPrice) {
-      return {
-        ...item,
-        valor_ipi: null,
-        total_com_ipi: null
-      };
-    }
-    const qtd = Number(item.quantidade || 0);
-    const ipiRate = Number(item.ipi_aliquota || 0);
+  const calculateTotals = (item) =>
+    recalcularItemPedido(item, { isImportedOrder, isComplemento });
 
-    const subtotal = qtd * unitPrice;
-    const ipiValue = subtotal * (ipiRate / 100);
+  const calculateFromTotal = (item) =>
+    recalcularItemPorTotal(item, { isImportedOrder, isComplemento });
 
-    return {
-      ...item,
-      valor_ipi: ipiValue > 0 ? parseFloat(ipiValue.toFixed(2)) : null,
-      total_com_ipi: subtotal > 0 ? parseFloat((subtotal + ipiValue).toFixed(2)) : null
-    };
-  };
-
-  const calculateFromTotal = (item) => {
-    if (isComplemento) {
-      return item;
-    }
-    const totalWithIpi = Number(item.total_com_ipi || 0);
-    const qtd = Number(item.quantidade || 0);
-    const ipiRate = Number(item.ipi_aliquota || 0);
-
-    if (qtd <= 0) return item;
-
-    const factor = 1 + (ipiRate / 100);
-    let unitPrice = totalWithIpi / (qtd * factor);
-
-    // Arredonda para 2 casas para manter consistência
-    unitPrice = parseFloat(unitPrice.toFixed(2));
-
-    // Recalcula para frente para garantir consistência contábil (Unit * Qtd = Total)
-    const subtotal = qtd * unitPrice;
-    const ipiValue = subtotal * (ipiRate / 100);
-    const newTotal = subtotal + ipiValue;
-
-    return {
-      ...item,
-      valor_unitario: unitPrice,
-      valor_ipi: parseFloat(ipiValue.toFixed(2)),
-      total_com_ipi: parseFloat(newTotal.toFixed(2))
-    };
-  };
-
-  const calculateFromValorIpi = (item) => {
-    if (isComplemento) {
-      return item;
-    }
-    const qtd = Number(item.quantidade || 0);
-    const unitPrice = Number(item.valor_unitario || 0);
-    const valorIpi = Number(item.valor_ipi || 0);
-    const subtotal = qtd * unitPrice;
-    const newTotal = subtotal + valorIpi;
-    const newIpiRate = subtotal > 0 ? (valorIpi / subtotal) * 100 : Number(item.ipi_aliquota || 0);
-
-    return {
-      ...item,
-      ipi_aliquota: parseFloat(newIpiRate.toFixed(4)),
-      valor_ipi: valorIpi,
-      total_com_ipi: parseFloat(newTotal.toFixed(2))
-    };
-  };
+  const calculateFromValorIpi = (item) =>
+    recalcularItemPorValorIpi(item, { isImportedOrder, isComplemento });
 
   const handleAddItem = () => {
     const newItem = { id_produto: null, quantidade: 1, valor_unitario: null, ipi_aliquota: 0, valor_ipi: null, total_com_ipi: null };
@@ -490,7 +433,8 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
       descricao: product ? product.descricao : '',
       valor_unitario: productPrice,
       peso: product ? Number(product.peso) : 0,
-      ipi_aliquota: product ? Number(product.ipi_aliquota) : 0
+      ipi_aliquota: isImportedOrder ? 0 : (product ? Number(product.ipi_aliquota) : 0),
+      ...(isImportedOrder ? { valor_ipi: null } : {})
     };
 
     item = calculateTotals(item);
@@ -599,10 +543,16 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
                   let rawVal = mask.unmaskedValue;
                   if (rawVal !== undefined && rawVal !== null && rawVal !== '') {
                     const parsed = parseFloat(String(rawVal).replace(',', '.'));
-                    if (!isNaN(parsed) && parsed !== item.valor_unitario) {
+                    const hasExisting = item.valor_unitario !== '' && item.valor_unitario !== null && item.valor_unitario !== undefined;
+                    if (!isNaN(parsed) && (!hasExisting || parsed !== Number(item.valor_unitario))) {
                       handleItemChange(index, 'valor_unitario', parsed);
                     }
-                  } else if (item.valor_unitario !== '') {
+                  } else if (
+                    item.valor_unitario !== '' &&
+                    item.valor_unitario !== null &&
+                    item.valor_unitario !== undefined &&
+                    Number(item.valor_unitario) !== 0
+                  ) {
                     handleItemChange(index, 'valor_unitario', '');
                   }
                 }}
@@ -669,10 +619,16 @@ export const OrderItemsInput = ({ field, value, onChange, error, formData }) => 
                       let rawVal = mask.unmaskedValue;
                       if (rawVal !== undefined && rawVal !== null && rawVal !== '') {
                         const parsed = parseFloat(String(rawVal).replace(',', '.'));
-                        if (!isNaN(parsed) && parsed !== item.total_com_ipi) {
+                        const hasExisting = item.total_com_ipi !== '' && item.total_com_ipi !== null && item.total_com_ipi !== undefined;
+                        if (!isNaN(parsed) && (!hasExisting || parsed !== Number(item.total_com_ipi))) {
                           handleItemChange(index, 'total_com_ipi', parsed);
                         }
-                      } else if (item.total_com_ipi !== '') {
+                      } else if (
+                        item.total_com_ipi !== '' &&
+                        item.total_com_ipi !== null &&
+                        item.total_com_ipi !== undefined &&
+                        Number(item.total_com_ipi) !== 0
+                      ) {
                         handleItemChange(index, 'total_com_ipi', '');
                       }
                     }}
@@ -1077,7 +1033,7 @@ export const AsyncSelectInput = ({ field, value, onChange, error, modelName, for
     if (foreign_key_model === 'cadastros') {
       if (name === 'id_vendedor' || name === 'vendedor') {
         filters.push({ field: 'tipo_cadastro', operator: 'equals', value: 'vendedor' });
-      } else if (name === 'id_transportadora' || name === 'transportadora') {
+      } else if (name === 'id_transportadora' || name === 'transportadora' || field.name === 'transportadora_padrao_id') {
         filters.push({ field: 'tipo_cadastro', operator: 'equals', value: 'transportadora' });
       } else if (name === 'id_cliente' || name === 'cliente') {
         filters.push({ field: 'tipo_cadastro', operator: 'equals', value: 'cliente' });

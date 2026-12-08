@@ -656,12 +656,12 @@ class MagentoService:
             item_desconto = abs(float(item.get('discount_amount') or item.get('base_discount_amount') or 0.0))
             item_desconto = round(item_desconto, 2)
             
-            # --- Lógica de IPI e Totais Detalhados ---
-            ipi_aliquota = float(produto.ipi_aliquota or 0)
+            # --- Lógica de IPI e Totais Detalhados (IPI automático desativado na importação) ---
+            ipi_aliquota = 0.0
             subtotal = round(qtd * preco, 2)
-            valor_ipi = round(subtotal * (ipi_aliquota / 100), 2)
-            total_com_ipi = round(subtotal + valor_ipi, 2)
-            total_ipi_global += valor_ipi
+            valor_ipi = 0.0
+            total_com_ipi = subtotal
+            total_ipi_global = 0.0
 
             itens_erp.append({
                 "id_produto": produto.id_sequencial,
@@ -850,6 +850,8 @@ class MagentoService:
             desconto=desconto_order if desconto_order > 0 else 0.0,
             total_desconto=total_com_descontos if desconto_order > 0 else total_bruto,
             valor_frete=shipping_amount,
+            ipi_frete=0.0,
+            total_frete=round(shipping_amount, 2),
             modalidade_frete=PedidoModalidadeFreteEnum.cif,
             id_transportadora=id_transportadora,
             
