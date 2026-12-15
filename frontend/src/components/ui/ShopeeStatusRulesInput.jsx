@@ -10,10 +10,6 @@ export const STATUS_SHOPEE_OPTIONS = [
   { value: 'SHIPPED', label: 'Despachado / Em Trânsito (SHIPPED)' },
   { value: 'TO_CONFIRM_RECEIVE', label: 'Aguardando Confirmação de Entrega (TO_CONFIRM_RECEIVE)' },
   { value: 'COMPLETED', label: 'Entregue / Concluído (COMPLETED)' },
-  { value: 'CANCELLED', label: 'Cancelado (CANCELLED)' },
-  { value: 'IN_CANCEL', label: 'Em Cancelamento (IN_CANCEL)' },
-  { value: 'UNPAID', label: 'Não Pago (UNPAID)' },
-  { value: 'TO_RETURN', label: 'Em Devolução (TO_RETURN)' },
 ];
 
 export const ShopeeStatusRulesInput = ({ field, value, onChange, disabled }) => {
@@ -40,9 +36,17 @@ export const ShopeeStatusRulesInput = ({ field, value, onChange, disabled }) => 
     if (Array.isArray(value)) {
       parsed = value;
     } else if (typeof value === 'string' && value.trim()) {
-      try { parsed = JSON.parse(value); } catch (e) { parsed = []; }
+      try { parsed = JSON.parse(value); } catch { parsed = []; }
     }
-    setRules(parsed);
+    const normalized = (Array.isArray(parsed) ? parsed : []).map(item => {
+      if (!item || typeof item !== 'object') return item;
+      if ('status_meli' in item) {
+        const { status_meli, ...rest } = item;
+        return { ...rest, status_shopee: item.status_shopee || status_meli };
+      }
+      return item;
+    });
+    setRules(normalized);
   }, [value]);
 
   // Carrega os valores distintos de uma coluna no banco para o CreatableSelect
@@ -160,7 +164,7 @@ export const ShopeeStatusRulesInput = ({ field, value, onChange, disabled }) => 
                       label: '',
                       placeholder: 'Selecione o status...'
                     }}
-                    value={item.status_shopee || item.status_meli || 'SHIPPED'}
+                    value={item.status_shopee || 'SHIPPED'}
                     options={STATUS_SHOPEE_OPTIONS}
                     onChange={(e) => handleRuleChange(idx, 'status_shopee', e.target.value)}
                     disabled={disabled}

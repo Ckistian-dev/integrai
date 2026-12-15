@@ -115,9 +115,42 @@ export const lookupCepAddress = async (cepValue, fetchImpl = fetch) => {
   return resolved;
 };
 
+const cleanCepDigits = (val) => {
+  const digits = String(val || '').replace(/\D/g, '');
+  return isValidCepFormat(digits) ? digits : null;
+};
+
+/**
+ * Inicializa o rastreamento dos CEPs carregados (cadastro e entrega) para evitar consultas no mount.
+ * @param {Record<string, any>|null|undefined} record
+ * @returns {{cep: string|null, endereco_cep: string|null}}
+ */
+export const initQueriedCepsFromRecord = (record) => ({
+  cep: cleanCepDigits(record?.cep),
+  endereco_cep: cleanCepDigits(record?.endereco_cep),
+});
+
+/**
+ * Verifica se a mudança de CEP deve disparar consulta externa (ignora emissões idênticas no mount).
+ * @param {string} fieldName
+ * @param {any} newValue
+ * @param {Record<string, any>|null|undefined} prevFormData
+ * @param {{cep?: string|null, endereco_cep?: string|null}|null|undefined} queriedCeps
+ * @returns {boolean}
+ */
+export const shouldTriggerCepLookup = (fieldName, newValue, prevFormData, queriedCeps) => {
+  if (fieldName !== 'cep' && fieldName !== 'endereco_cep') return false;
+  const cleanCep = String(newValue || '').replace(/\D/g, '');
+  if (!isValidCepFormat(cleanCep)) return false;
+  if (cleanCep === (queriedCeps?.[fieldName] ?? null)) return false;
+  const prevDigits = String(prevFormData?.[fieldName] || '').replace(/\D/g, '');
+  if (cleanCep === prevDigits) return false;
+  return true;
+};
+
 /**
  * Aplica o endereço retornado pela consulta de CEP ao estado do formulário.
- * Sobrescreve os campos de endereço com os novos valores do CEP consultado.
+ * Preserva logradouro e bairro existentes quando o CEP é único (retorno vazio) na mesma cidade/UF.
  * @param {Record<string, any>} prev
  * @param {{logradouro?: string, bairro?: string, cidade?: string, estado?: string, cidade_ibge?: string}} address
  * @param {boolean} [isDeliveryAddress=false]
@@ -125,12 +158,28 @@ export const lookupCepAddress = async (cepValue, fetchImpl = fetch) => {
 export const applyCepAddressToFormData = (prev, address, isDeliveryAddress = false) => {
   if (!address) return prev;
   const prefix = isDeliveryAddress ? 'endereco_' : '';
+  const prevCidade = normalizeText(prev?.[`${prefix}cidade`]).trim();
+  const prevEstado = normalizeText(prev?.[`${prefix}estado`]).trim();
+  const nextCidade = normalizeText(address.cidade).trim();
+  const nextEstado = normalizeText(address.estado).trim();
+  const sameCityAndState =
+    Boolean(prevCidade && prevEstado && nextCidade && nextEstado) &&
+    prevCidade === nextCidade &&
+    prevEstado === nextEstado;
+
+  const nextLogradouro = address.logradouro
+    ? address.logradouro
+    : (sameCityAndState ? (prev?.[`${prefix}logradouro`] ?? '') : '');
+  const nextBairro = address.bairro
+    ? address.bairro
+    : (sameCityAndState ? (prev?.[`${prefix}bairro`] ?? '') : '');
+
   return {
     ...prev,
-    [`${prefix}logradouro`]: address.logradouro ?? '',
-    [`${prefix}bairro`]: address.bairro ?? '',
+    [`${prefix}logradouro`]: nextLogradouro,
+    [`${prefix}bairro`]: nextBairro,
     [`${prefix}cidade`]: address.cidade ?? '',
     [`${prefix}estado`]: address.estado ?? '',
-    ...(address.cidade_ibge ? { [`${prefix}cidade_ibge`]: address.cidade_ibge } : {}),
+    ...(!isDeliveryAddress && address.cidade_ibge ? { cidade_ibge: address.cidade_ibge } : {}),
   };
 };

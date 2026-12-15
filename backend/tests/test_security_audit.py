@@ -272,6 +272,32 @@ class TestSecurityAudit(unittest.TestCase):
         self.assertEqual(response.headers.get("X-XSS-Protection"), "1; mode=block")
         self.assertEqual(response.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
 
+    def test_estoque_disponivel_allowed_only_for_pedido_programacao(self):
+        """Operador com permissão de programar pedidos pode consultar lotes disponíveis sem liberar Saldo/Movimentações."""
+        from app.api.v1.endpoints.generic import _verify_list_access
+
+        mock_programador = MagicMock(spec=models.Usuario)
+        mock_programador.perfil = "Operador"
+        mock_programador.permissoes = {
+            "pedidos": {"acesso": True, "acoes": ["programar"]}
+        }
+
+        _verify_list_access("estoque", "disponivel", mock_programador)
+
+        for blocked_situacao in (None, "Saldo", "Movimentações"):
+            with self.assertRaises(HTTPException) as ctx:
+                _verify_list_access("estoque", blocked_situacao, mock_programador)
+            self.assertEqual(ctx.exception.status_code, 403)
+
+        mock_sem_programar = MagicMock(spec=models.Usuario)
+        mock_sem_programar.perfil = "Operador"
+        mock_sem_programar.permissoes = {
+            "pedidos": {"acesso": True, "acoes": ["visualizar"]}
+        }
+        with self.assertRaises(HTTPException) as ctx:
+            _verify_list_access("estoque", "disponivel", mock_sem_programar)
+        self.assertEqual(ctx.exception.status_code, 403)
+
 if __name__ == "__main__":
     unittest.main()
 

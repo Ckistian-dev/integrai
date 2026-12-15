@@ -2,10 +2,11 @@ import httpx
 import json
 import traceback
 import asyncio
+import urllib.parse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from fastapi import HTTPException, status
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from datetime import datetime
 from decimal import Decimal
 
@@ -44,6 +45,69 @@ class IntelipostService:
         }
         
         self.client = httpx.AsyncClient(base_url=self.base_url, headers=self.headers, timeout=30.0)
+
+    async def aclose(self):
+        """Fecha com segurança o cliente HTTP assíncrono."""
+        client = getattr(self, "client", None)
+        if client is not None:
+            await client.aclose()
+
+    async def consultar_pedido_envio(self, order_number: str) -> Optional[Dict[str, Any]]:
+        """Consulta o status atual de um pedido de envio na API da Intelipost."""
+        if not order_number or not str(order_number).strip():
+            return None
+
+        encoded_order = urllib.parse.quote(str(order_number).strip(), safe="")
+        try:
+            response = await self.client.get(f"/shipment_order/{encoded_order}")
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, dict):
+                    content = data.get("content")
+                    if isinstance(content, dict):
+                        return content
+                    return data
+                return None
+
+            log_warning(
+                "INTELIPOST",
+                "polling",
+                "consultar_pedido_envio",
+                IntelipostErrorCode.TRACKING_UPDATE_FAILED,
+                f"Resposta não-200 ao consultar pedido Intelipost {order_number}: HTTP {response.status_code}",
+                context={
+                    "order_number": str(order_number).strip(),
+                    "status_code": response.status_code,
+                    "id_empresa": self.id_empresa,
+                },
+            )
+            return None
+        except httpx.HTTPError as exc:
+            log_warning(
+                "INTELIPOST",
+                "polling",
+                "consultar_pedido_envio",
+                IntelipostErrorCode.TRACKING_UPDATE_FAILED,
+                f"Erro HTTP ao consultar pedido Intelipost {order_number}: {exc}",
+                context={
+                    "order_number": str(order_number).strip(),
+                    "id_empresa": self.id_empresa,
+                },
+            )
+            return None
+        except Exception as exc:
+            log_warning(
+                "INTELIPOST",
+                "polling",
+                "consultar_pedido_envio",
+                IntelipostErrorCode.TRACKING_UPDATE_FAILED,
+                f"Erro inesperado ao consultar pedido Intelipost {order_number}: {exc}",
+                context={
+                    "order_number": str(order_number).strip(),
+                    "id_empresa": self.id_empresa,
+                },
+            )
+            return None
 
     def _find_carrier_by_intelipost_id(self, delivery_method_id: Any) -> models.Cadastro:
         """

@@ -4,6 +4,8 @@ import {
   isValidCepFormat,
   lookupCepAddress,
   applyCepAddressToFormData,
+  initQueriedCepsFromRecord,
+  shouldTriggerCepLookup,
 } from './cepLookup.js';
 
 test('isValidCepFormat validates 8-digit CEPs and rejects invalid or repeated digits', () => {
@@ -172,5 +174,62 @@ test('applyCepAddressToFormData supports delivery address fields (endereco_*)', 
   assert.equal(next.endereco_bairro, 'Sé');
   assert.equal(next.endereco_cidade, 'São Paulo');
   assert.equal(next.endereco_estado, 'SP');
-  assert.equal(next.endereco_cidade_ibge, '3550308');
+  assert.equal(next.endereco_cidade_ibge, undefined);
+});
+
+test('initQueriedCepsFromRecord and shouldTriggerCepLookup prevent mount-time lookup on pedidos endereco_cep', () => {
+  const loadedPedido = {
+    id: 42,
+    endereco_cep: '64900-000',
+    endereco_logradouro: 'Rua das Samambaias',
+    endereco_bairro: 'Cidade Jardim',
+    endereco_cidade: 'Bom Jesus',
+    endereco_estado: 'PI',
+  };
+  const queried = initQueriedCepsFromRecord(loadedPedido);
+  assert.deepEqual(queried, { cep: null, endereco_cep: '64900000' });
+
+  // Mount-time MaskedInput onAccept emits the same CEP: must NOT trigger lookup
+  assert.equal(shouldTriggerCepLookup('endereco_cep', '64900000', loadedPedido, queried), false);
+  // User changes endereco_cep to a new valid CEP: MUST trigger lookup
+  assert.equal(shouldTriggerCepLookup('endereco_cep', '01001000', loadedPedido, queried), true);
+  // Customer cep still works identically
+  const loadedCliente = { id: 10, cep: '29360000' };
+  const queriedCli = initQueriedCepsFromRecord(loadedCliente);
+  assert.equal(shouldTriggerCepLookup('cep', '29360000', loadedCliente, queriedCli), false);
+  assert.equal(shouldTriggerCepLookup('cep', '01001000', loadedCliente, queriedCli), true);
+});
+
+test('applyCepAddressToFormData preserves logradouro and bairro on CEP unico when city/UF unchanged', () => {
+  const prev = {
+    endereco_cep: '64900000',
+    endereco_logradouro: 'Rua das Samambaias',
+    endereco_bairro: 'Cidade Jardim',
+    endereco_cidade: 'Bom Jesus',
+    endereco_estado: 'PI',
+  };
+  const cepUnicoResult = {
+    logradouro: '',
+    bairro: '',
+    cidade: 'Bom Jesus',
+    estado: 'PI',
+    cidade_ibge: '2201903',
+  };
+  const sameCityNext = applyCepAddressToFormData(prev, cepUnicoResult, true);
+  assert.equal(sameCityNext.endereco_logradouro, 'Rua das Samambaias');
+  assert.equal(sameCityNext.endereco_bairro, 'Cidade Jardim');
+
+  // If city/UF changed to a different city's CEP unico, clear stale street/bairro
+  const prevOtherCity = {
+    endereco_cep: '01001000',
+    endereco_logradouro: 'Praça da Sé',
+    endereco_bairro: 'Sé',
+    endereco_cidade: 'São Paulo',
+    endereco_estado: 'SP',
+  };
+  const diffCityNext = applyCepAddressToFormData(prevOtherCity, cepUnicoResult, true);
+  assert.equal(diffCityNext.endereco_logradouro, '');
+  assert.equal(diffCityNext.endereco_bairro, '');
+  assert.equal(diffCityNext.endereco_cidade, 'Bom Jesus');
+  assert.equal(diffCityNext.endereco_estado, 'PI');
 });

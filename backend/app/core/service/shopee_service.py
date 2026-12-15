@@ -4,6 +4,7 @@ import json
 import hmac
 import hashlib
 import time
+import threading
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 from urllib.parse import urlencode
@@ -29,6 +30,24 @@ from app.core.service.cadastro_utils import (
 
 logger = logging.getLogger(__name__)
 
+SHOPEE_SENDABLE_STATUSES: set[str] = {
+    "READY_TO_SHIP",
+    "PROCESSED",
+    "SHIPPED",
+    "TO_CONFIRM_RECEIVE",
+    "COMPLETED",
+}
+
+SHOPEE_READONLY_STATUSES: set[str] = {
+    "CANCELLED",
+    "IN_CANCEL",
+    "UNPAID",
+    "TO_RETURN",
+}
+
+_TOKEN_REFRESH_LOCKS: Dict[int, threading.Lock] = {}
+_TOKEN_REFRESH_LOCKS_GUARD = threading.Lock()
+
 
 class ShopeeService:
     def __init__(self, db: Session, id_empresa: int):
@@ -48,6 +67,53 @@ class ShopeeService:
             self.api_base = "https://partner.test-stable.shopeemobile.com"
         else:
             self.api_base = "https://partner.shopeemobile.com"
+
+    def _get_token_refresh_lock(self) -> threading.Lock:
+        with _TOKEN_REFRESH_LOCKS_GUARD:
+            lock = _TOKEN_REFRESH_LOCKS.get(self.id_empresa)
+            if lock is None:
+                lock = threading.Lock()
+                _TOKEN_REFRESH_LOCKS[self.id_empresa] = lock
+            return lock
+
+    def _request_with_retry(self, method: str, url: str, max_retries: int = 2, **kwargs) -> requests.Response:
+        """
+        Executa requisição HTTP com retry e backoff exponencial simples (0.5s, 1.0s, ...)
+        para falhas transitórias: Timeout, ConnectionError, HTTP 429 e HTTP 5xx.
+        """
+        method_upper = str(method or "GET").upper()
+        for attempt in range(max_retries + 1):
+            try:
+                if method_upper == "GET":
+                    resp = requests.get(url, **kwargs)
+                elif method_upper == "POST":
+                    resp = requests.post(url, **kwargs)
+                else:
+                    resp = requests.request(method_upper, url, **kwargs)
+
+                status_code = getattr(resp, "status_code", None)
+                is_retryable_status = isinstance(status_code, int) and (
+                    status_code == 429 or 500 <= status_code < 600
+                )
+                if is_retryable_status and attempt < max_retries:
+                    delay = 0.5 * (attempt + 1)
+                    logger.warning(
+                        f"HTTP {status_code} em {method_upper} {url} (tentativa {attempt + 1}/{max_retries + 1}). "
+                        f"Repetindo em {delay}s."
+                    )
+                    time.sleep(delay)
+                    continue
+                return resp
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                if attempt < max_retries:
+                    delay = 0.5 * (attempt + 1)
+                    logger.warning(
+                        f"Erro transitório ({type(exc).__name__}) em {method_upper} {url} "
+                        f"(tentativa {attempt + 1}/{max_retries + 1}). Repetindo em {delay}s."
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
 
     def _generate_sign(self, path: str, timestamp: int, access_token: str = "", shop_id: str = "") -> str:
         """
@@ -145,49 +211,73 @@ class ShopeeService:
 
     def force_refresh_token(self) -> str:
         """
-        Renova o access_token utilizando o refresh_token salvo.
+        Renova o access_token utilizando o refresh_token salvo, protegido por lock por empresa.
         """
-        if not self.config.refresh_token or not self.config.shop_id:
-            raise HTTPException(status_code=403, detail="Shopee não está autorizada. Faça o login novamente.")
+        lock = self._get_token_refresh_lock()
+        with lock:
+            try:
+                self.db.refresh(self.config)
+            except Exception as refresh_err:
+                logger.debug(f"Aviso ao recarregar ShopeeConfiguracao antes do refresh: {refresh_err}")
 
-        path = "/api/v2/auth/access_token/get"
-        timestamp = int(time.time())
-        sign = self._generate_sign(path, timestamp)
+            if self.config.access_token and isinstance(self.config.token_expires_at, datetime):
+                expires_at = self.config.token_expires_at
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) < expires_at:
+                    return self.config.access_token
 
-        url = f"{self.api_base}{path}?partner_id={self.config.partner_id}&timestamp={timestamp}&sign={sign}"
-        payload = {
-            "refresh_token": self.config.refresh_token,
-            "partner_id": int(self.config.partner_id),
-            "shop_id": int(self.config.shop_id)
-        }
+            if not self.config.refresh_token or not self.config.shop_id:
+                raise HTTPException(status_code=403, detail="Shopee não está autorizada. Faça o login novamente.")
 
-        try:
-            resp = requests.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=10.0)
-            data = resp.json()
+            path = "/api/v2/auth/access_token/get"
+            timestamp = int(time.time())
+            sign = self._generate_sign(path, timestamp)
 
-            if resp.status_code == 200 and not data.get("error"):
-                access_token = data.get("access_token")
-                refresh_token = data.get("refresh_token")
-                expire_in = data.get("expire_in", 14400)
+            url = f"{self.api_base}{path}?partner_id={self.config.partner_id}&timestamp={timestamp}&sign={sign}"
+            payload = {
+                "refresh_token": self.config.refresh_token,
+                "partner_id": int(self.config.partner_id),
+                "shop_id": int(self.config.shop_id)
+            }
 
-                self.config.access_token = access_token
-                if refresh_token:
-                    self.config.refresh_token = refresh_token
+            try:
+                resp = self._request_with_retry(
+                    "POST",
+                    url,
+                    json=payload,
+                    headers={"Content-Type": "application/json"},
+                    timeout=10.0,
+                )
+                data = resp.json()
 
-                now = datetime.now(timezone.utc)
-                self.config.token_expires_at = now + timedelta(seconds=max(0, expire_in - 300))
-                self.db.commit()
+                if resp.status_code == 200 and not data.get("error"):
+                    access_token = data.get("access_token")
+                    refresh_token = data.get("refresh_token")
+                    expire_in = data.get("expire_in", 14400)
 
-                return access_token
-            else:
-                err_msg = data.get("message") or data.get("error") or resp.text
-                logger.error(f"Erro ao renovar token Shopee: {err_msg}")
-                raise HTTPException(status_code=403, detail=f"Erro ao renovar sessão Shopee: {err_msg}")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.exception(f"Erro ao renovar token Shopee para empresa {self.id_empresa}: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+                    self.config.access_token = access_token
+                    if refresh_token:
+                        self.config.refresh_token = refresh_token
+
+                    now = datetime.now(timezone.utc)
+                    self.config.token_expires_at = now + timedelta(seconds=max(0, expire_in - 300))
+                    self.db.commit()
+
+                    return access_token
+                else:
+                    err_msg = data.get("message") or data.get("error") or resp.text
+                    logger.error(f"Erro ao renovar token Shopee: {err_msg}")
+                    raise HTTPException(status_code=403, detail=f"Erro ao renovar sessão Shopee: {err_msg}")
+            except HTTPException:
+                raise
+            except Exception as e:
+                try:
+                    self.db.rollback()
+                except Exception:
+                    pass
+                logger.exception(f"Erro ao renovar token Shopee para empresa {self.id_empresa}: {e}")
+                raise HTTPException(status_code=500, detail=str(e))
 
     def _get_valid_access_token(self) -> str:
         """
@@ -1363,7 +1453,7 @@ class ShopeeService:
                 "response_optional_fields": "order_status,tracking_number,shipping_carrier,package_list,recipient_address"
             }
 
-            resp = requests.get(url, params=params, timeout=15.0)
+            resp = self._request_with_retry("GET", url, params=params, timeout=15.0)
             data = resp.json()
             if resp.status_code == 200 and not data.get("error"):
                 orders = data.get("response", {}).get("order_list", [])
@@ -1374,6 +1464,189 @@ class ShopeeService:
         except Exception as e:
             logger.exception(f"Exceção ao buscar detalhes do pedido Shopee {order_sn}: {e}")
         return None
+
+    def get_shopee_orders_details_batch(self, order_sns: List[str]) -> Dict[str, Dict[str, Any]]:
+        """
+        Consulta detalhes de múltiplos pedidos na Shopee OpenAPI v2 (/api/v2/order/get_order_detail)
+        em lotes de até 50 order_sns por requisição. Retorna mapa {order_sn: order_dict}.
+        """
+        unique_sns = list(
+            dict.fromkeys(
+                str(sn).strip()
+                for sn in (order_sns or [])
+                if sn is not None and str(sn).strip()
+            )
+        )
+        if not unique_sns:
+            return {}
+
+        results: Dict[str, Dict[str, Any]] = {}
+        path = "/api/v2/order/get_order_detail"
+        url = f"{self.api_base}{path}"
+        chunk_size = 50
+
+        for idx in range(0, len(unique_sns), chunk_size):
+            chunk = unique_sns[idx:idx + chunk_size]
+            try:
+                access_token = self._get_valid_access_token()
+                shop_id = str(getattr(self.config, "shop_id", "") or "").strip()
+                if not shop_id or not getattr(self.config, "partner_id", None):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Partner ID e Shop ID são obrigatórios na configuração Shopee.",
+                    )
+                timestamp = int(time.time())
+                sign = self._generate_sign(path, timestamp, access_token, shop_id)
+                params = {
+                    "partner_id": int(self.config.partner_id),
+                    "timestamp": timestamp,
+                    "access_token": access_token,
+                    "shop_id": int(shop_id),
+                    "sign": sign,
+                    "order_sn_list": ",".join(chunk),
+                    "response_optional_fields": "order_status,tracking_number,shipping_carrier,package_list,recipient_address",
+                }
+
+                resp = self._request_with_retry("GET", url, params=params, timeout=15.0)
+                data = resp.json()
+                if resp.status_code == 200 and not data.get("error"):
+                    orders = data.get("response", {}).get("order_list", []) or []
+                    for order in orders:
+                        if isinstance(order, dict) and order.get("order_sn"):
+                            results[str(order["order_sn"]).strip()] = order
+                else:
+                    logger.warning(
+                        f"Erro ao consultar get_order_detail em lote Shopee ({len(chunk)} pedidos): "
+                        f"{data.get('message') or data.get('error') or resp.text}"
+                    )
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.exception(f"Exceção ao buscar detalhes em lote Shopee ({len(chunk)} pedidos): {e}")
+
+        return results
+
+    def reconcile_order_from_detail(self, pedido: models.Pedido, detail: Dict[str, Any]) -> bool:
+        """
+        Reconcilia campos Shopee de um pedido com base no retorno de get_order_detail.
+        Atualiza shopee_order_status, shopee_tracking_number, shopee_shipping_carrier, datas
+        e shopee_historico (origem='polling_shopee'), sem alterar Pedido.situacao.
+        """
+        if not pedido or not detail or not isinstance(detail, dict):
+            return False
+
+        new_status = str(detail.get("order_status") or "").strip().upper()
+        raw_tracking = detail.get("tracking_number")
+        raw_carrier = detail.get("shipping_carrier")
+
+        package_list = detail.get("package_list")
+        if isinstance(package_list, list) and package_list:
+            first_pkg = package_list[0] if isinstance(package_list[0], dict) else {}
+            if not raw_tracking:
+                raw_tracking = first_pkg.get("tracking_number")
+            if not raw_carrier:
+                raw_carrier = first_pkg.get("shipping_carrier")
+
+        new_tracking = str(raw_tracking or "").strip()
+        new_carrier = str(raw_carrier or "").strip()
+
+        old_status = str(getattr(pedido, "shopee_order_status", None) or "").strip().upper()
+        old_tracking = str(getattr(pedido, "shopee_tracking_number", None) or "").strip()
+        old_carrier = str(getattr(pedido, "shopee_shipping_carrier", None) or "").strip()
+
+        status_changed = bool(new_status and new_status != old_status)
+        tracking_changed = bool(new_tracking and new_tracking != old_tracking)
+        carrier_changed = bool(new_carrier and new_carrier != old_carrier)
+
+        if not (status_changed or tracking_changed or carrier_changed):
+            return False
+
+        changes: List[str] = []
+        if status_changed:
+            pedido.shopee_order_status = new_status
+            changes.append(f"Status: {old_status or 'N/A'} -> {new_status}")
+        if tracking_changed:
+            pedido.shopee_tracking_number = new_tracking
+            changes.append(f"Rastreio: {old_tracking or 'N/A'} -> {new_tracking}")
+        if carrier_changed:
+            pedido.shopee_shipping_carrier = new_carrier
+            changes.append(f"Transportadora: {old_carrier or 'N/A'} -> {new_carrier}")
+
+        effective_status = new_status or old_status
+        now_dt = datetime.now(timezone.utc)
+        now_date = now_dt.date()
+        if effective_status in {"SHIPPED", "TO_CONFIRM_RECEIVE", "COMPLETED"}:
+            if not getattr(pedido, "data_despacho", None):
+                pedido.data_despacho = now_date
+        if effective_status in {"COMPLETED", "TO_CONFIRM_RECEIVE"}:
+            if not getattr(pedido, "data_entrega", None):
+                pedido.data_entrega = now_date
+            if not getattr(pedido, "data_finalizacao", None):
+                pedido.data_finalizacao = now_date
+
+        now_iso = now_dt.isoformat()
+        resolved_status = getattr(pedido, "shopee_order_status", None)
+        resolved_tracking = getattr(pedido, "shopee_tracking_number", None)
+        resolved_carrier = getattr(pedido, "shopee_shipping_carrier", None)
+        order_sn = getattr(pedido, "shopee_order_sn", None) or detail.get("order_sn") or ""
+
+        hist_entry = {
+            "data_hora": now_iso,
+            "data_evento": now_iso,
+            "registrado_em": now_iso,
+            "evento": f"Reconciliação Ativa Shopee: {resolved_status or 'N/A'}",
+            "origem": "polling_shopee",
+            "status": resolved_status,
+            "status_shopee": resolved_status,
+            "tracking_code": resolved_tracking,
+            "tracking_number": resolved_tracking,
+            "shipping_carrier": resolved_carrier,
+            "comentario": "; ".join(changes),
+            "status_retorno": "success",
+            "sucesso": True,
+            "mensagem": f"Pedido Shopee {order_sn} atualizado via polling ativo.",
+        }
+
+        from sqlalchemy.orm.attributes import flag_modified
+        current_hist = (
+            list(pedido.shopee_historico)
+            if isinstance(getattr(pedido, "shopee_historico", None), list)
+            else []
+        )
+        current_hist.append(hist_entry)
+        pedido.shopee_historico = current_hist
+        try:
+            flag_modified(pedido, "shopee_historico")
+        except Exception:
+            pass
+
+        return True
+
+    def _record_arrange_shipment_failure(
+        self,
+        pedido: Optional[models.Pedido],
+        status_retorno: str,
+        message: str,
+        response_data: Any = None,
+    ) -> None:
+        """Registra ocorrência de falha/aviso de arrange_shipment em shopee_historico."""
+        if not pedido:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self._add_shopee_history_entry(pedido, {
+            "data_hora": now_iso,
+            "data_evento": now_iso,
+            "registrado_em": now_iso,
+            "evento": "Agendamento de Envio (arrange_shipment)",
+            "origem": "arrange_shipment",
+            "status": getattr(pedido, "shopee_order_status", None),
+            "status_shopee": getattr(pedido, "shopee_order_status", None),
+            "status_retorno": status_retorno,
+            "sucesso": False,
+            "comentario": message,
+            "mensagem": message,
+            "response": response_data,
+        })
 
     def arrange_shipment(self, order_sn: str, pedido: models.Pedido = None) -> Dict[str, Any]:
         """
@@ -1404,7 +1677,7 @@ class ShopeeService:
                 "order_sn": str(order_sn)
             }
 
-            resp_param = requests.get(url_param, params=params_param, timeout=15.0)
+            resp_param = self._request_with_retry("GET", url_param, params=params_param, timeout=15.0)
             try:
                 data_param = resp_param.json()
             except Exception:
@@ -1413,9 +1686,11 @@ class ShopeeService:
             if resp_param.status_code != 200 or data_param.get("error"):
                 err_param = data_param.get("message") or data_param.get("error") or resp_param.text
                 logger.warning(f"Erro/Aviso ao consultar parâmetros de envio Shopee para {order_sn} (status={resp_param.status_code}): {err_param}")
+                msg_param = f"Pedido Shopee {order_sn} não está pronto para despacho: {err_param}"
+                self._record_arrange_shipment_failure(pedido, "warning", msg_param, data_param)
                 return {
                     "status": "warning",
-                    "message": f"Pedido Shopee {order_sn} não está pronto para despacho: {err_param}",
+                    "message": msg_param,
                     "data": data_param
                 }
 
@@ -1429,9 +1704,11 @@ class ShopeeService:
 
             if not (has_dropoff or has_pickup or has_non_integrated):
                 logger.warning(f"Nenhum método logístico (dropoff, pickup ou non_integrated) retornado pela Shopee para o pedido {order_sn}. Resposta: {data_param}")
+                msg_methods = f"Pedido Shopee {order_sn} não possui métodos de envio disponíveis no momento."
+                self._record_arrange_shipment_failure(pedido, "warning", msg_methods, data_param)
                 return {
                     "status": "warning",
-                    "message": f"Pedido Shopee {order_sn} não possui métodos de envio disponíveis no momento.",
+                    "message": msg_methods,
                     "data": data_param
                 }
 
@@ -1481,7 +1758,7 @@ class ShopeeService:
                 payload_ship["non_integrated"] = {"tracking_number": str(tracking_code)}
 
             logger.info(f"Disparando ship_order na Shopee para pedido {order_sn}: {payload_ship}")
-            resp_ship = requests.post(url_ship, params=params_ship, json=payload_ship, timeout=20.0)
+            resp_ship = self._request_with_retry("POST", url_ship, params=params_ship, json=payload_ship, timeout=20.0)
             try:
                 data_ship = resp_ship.json()
             except Exception:
@@ -1496,10 +1773,13 @@ class ShopeeService:
             else:
                 err_msg = data_ship.get("message") or data_ship.get("error") or resp_ship.text
                 logger.warning(f"Aviso no agendamento de envio Shopee ({order_sn}): {err_msg}")
-                return {"status": "warning", "message": f"Aviso no agendamento de envio Shopee: {err_msg}", "data": data_ship}
+                msg_ship = f"Aviso no agendamento de envio Shopee: {err_msg}"
+                self._record_arrange_shipment_failure(pedido, "warning", msg_ship, data_ship)
+                return {"status": "warning", "message": msg_ship, "data": data_ship}
 
         except Exception as e:
             logger.exception(f"Exceção ao agendar envio na Shopee ({order_sn}): {e}")
+            self._record_arrange_shipment_failure(pedido, "error", str(e))
             return {"status": "error", "message": str(e)}
 
     def _add_shopee_history_entry(self, pedido: models.Pedido, entry: dict):
@@ -1591,13 +1871,15 @@ class ShopeeService:
                 payload_track["failed_reason"] = str(failed_reason).strip()
 
             logger.info(f"Disparando update_tracking_status Shopee para {order_sn}: {payload_track}")
-            resp = requests.post(url_track, params=params_track, json=payload_track, timeout=20.0)
+            resp = self._request_with_retry("POST", url_track, params=params_track, json=payload_track, timeout=20.0)
             data = resp.json()
             logger.info(f"Resposta update_tracking_status Shopee ({order_sn}): status={resp.status_code}, body={resp.text}")
 
             err_code = data.get("error") or ""
             err_msg = str(data.get("message") or "").strip()
-            is_success = resp.status_code == 200 and not err_code
+            resp_body = data.get("response") if isinstance(data.get("response"), dict) else {}
+            update_result = str(resp_body.get("update_result") or "").strip().lower()
+            is_success = resp.status_code == 200 and not err_code and update_result != "failed"
 
             # Detecção de canais com logística integrada oficial (Shopee Xpress / Correios Integrados)
             is_ssl_channel = any(kw in err_msg.lower() or kw in str(err_code).lower() for kw in ["channel not support", "logistics channel", "not supported", "action not allowed", "3pl"])
@@ -1637,11 +1919,11 @@ class ShopeeService:
                         "Nesse canal, a confirmação de entrega é registrada automaticamente pela transportadora oficial (bipagem SPX/Correios)."
                     )
                 logger.info(f"[SHOPEE SSL] {message}")
-                if pedido and st_official == "logistics_delivery_done":
-                    if not pedido.data_entrega:
-                        pedido.data_entrega = datetime.now(timezone.utc).date()
-                    if not pedido.data_finalizacao:
-                        pedido.data_finalizacao = datetime.now(timezone.utc).date()
+            elif update_result == "failed":
+                is_success = False
+                status_res = "error" if is_manual else "warning"
+                fail_detail = err_msg or err_code or resp_body.get("fail_reason") or "update_result=failed"
+                message = f"Shopee recusou a atualização logística ({fail_detail})."
             else:
                 is_success = False
                 status_res = "error" if is_manual else "warning"
@@ -1694,6 +1976,39 @@ class ShopeeService:
                 })
             return {"success": False, "status": "error", "message": f"Falha de comunicação com a Shopee: {str(e)}", "is_ssl_channel": False, "data": None}
 
+    def _block_readonly_shopee_sync(
+        self,
+        pedido: models.Pedido,
+        ro_status: str,
+        target_status: Optional[str],
+        is_manual: bool,
+        evento: str,
+        message: str,
+    ) -> Dict[str, Any]:
+        """Registra tentativa manual bloqueada e retorna resposta padrão para status somente leitura."""
+        if is_manual:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            self._add_shopee_history_entry(pedido, {
+                "data_hora": now_iso,
+                "data_evento": now_iso,
+                "registrado_em": now_iso,
+                "evento": evento,
+                "origem": "manual",
+                "status": ro_status,
+                "status_shopee": getattr(pedido, "shopee_order_status", None),
+                "status_retorno": "error",
+                "sucesso": False,
+                "comentario": message,
+                "mensagem": message,
+            })
+        return {
+            "success": False,
+            "status": "error" if is_manual else "skipped",
+            "message": message,
+            "target_status": target_status,
+            "shopee_order_status": getattr(pedido, "shopee_order_status", None),
+        }
+
     def update_shopee_order_status(self, pedido: models.Pedido, target_status: str = None, is_manual: bool = False) -> Dict[str, Any]:
         """
         Sincroniza e atualiza o status do pedido na Shopee OpenAPI v2:
@@ -1724,8 +2039,9 @@ class ShopeeService:
                 try:
                     self.db.add(pedido)
                     self.db.commit()
-                except Exception:
-                    pass
+                except Exception as db_err:
+                    self.db.rollback()
+                    logger.warning(f"Erro ao persistir shopee_order_sn extraído da observação no pedido #{getattr(pedido, 'id', None)}: {db_err}")
 
         if not order_sn:
             logger.info(f"Pedido #{getattr(pedido, 'id_sequencial', None) or getattr(pedido, 'id', None)} não possui shopee_order_sn. Atualização ignorada.")
@@ -1753,9 +2069,11 @@ class ShopeeService:
             'EMBALAGEM': 20,
         }
 
-        target_shopee_status = target_status
+        normalized_target_arg = str(target_status or "").strip()
+        manual_target_provided = bool(normalized_target_arg)
+        target_shopee_status = normalized_target_arg or None
         regras = getattr(self.config, 'regras_atualizacao_status', None) or []
-        if not target_shopee_status and isinstance(regras, list):
+        if not manual_target_provided and isinstance(regras, list):
             matched_rules = []
             for regra in regras:
                 coluna = regra.get('coluna_pedido')
@@ -1789,30 +2107,74 @@ class ShopeeService:
                 target_shopee_status = matched_rules[0][1]
                 logger.info(f"Regra Shopee casou! Coluna '{matched_rules[0][2]}' = '{matched_rules[0][3]}' -> Status Shopee: '{target_shopee_status}'")
 
-        # 2. Mapeamento Padrão
-        default_status = None
-        sit_norm = normalize_str(situacao_str)
-        inteli_norm = normalize_str(status_intelipost_str)
-        
-        if sit_norm in ['finalizado', 'entregue', 'delivered', 'completed'] or inteli_norm in ['delivered', 'entregue']:
-            default_status = 'COMPLETED'
-        elif sit_norm in ['despachado', 'em transito', 'shipped', 'a caminho'] or inteli_norm in ['shipped', 'in_transit', 'in transit', 'out_for_delivery', 'despachado', 'em transito']:
-            default_status = 'SHIPPED'
-        elif sit_norm in ['faturamento', 'expedicao', 'embalagem', 'producao', 'ready_to_ship']:
-            default_status = 'READY_TO_SHIP'
+        # 2. Mapeamento Padrão (somente quando target_status explícito não foi informado)
+        if not manual_target_provided:
+            default_status = None
+            sit_norm = normalize_str(situacao_str)
+            inteli_norm = normalize_str(status_intelipost_str)
+            
+            if sit_norm in ['finalizado', 'entregue', 'delivered', 'completed'] or inteli_norm in ['delivered', 'entregue']:
+                default_status = 'COMPLETED'
+            elif sit_norm in ['despachado', 'em transito', 'shipped', 'a caminho'] or inteli_norm in ['shipped', 'in_transit', 'in transit', 'out_for_delivery', 'despachado', 'em transito']:
+                default_status = 'SHIPPED'
+            elif sit_norm in ['faturamento', 'expedicao', 'embalagem', 'producao', 'ready_to_ship']:
+                default_status = 'READY_TO_SHIP'
 
-        if default_status:
-            default_prio = STATUS_HIERARCHY.get(default_status, 10)
-            target_prio = STATUS_HIERARCHY.get(target_shopee_status.upper() if target_shopee_status else '', 0)
-            if not target_shopee_status or default_prio > target_prio:
-                target_shopee_status = default_status
+            if default_status:
+                default_prio = STATUS_HIERARCHY.get(default_status, 10)
+                target_prio = STATUS_HIERARCHY.get(target_shopee_status.upper() if target_shopee_status else '', 0)
+                if not target_shopee_status or default_prio > target_prio:
+                    target_shopee_status = default_status
+
+        target_upper = str(target_shopee_status or "").strip().upper()
+        if target_upper in SHOPEE_READONLY_STATUSES:
+            ro_msg = (
+                f"Status Shopee '{target_upper}' é somente leitura (sincronizado da Shopee) "
+                "e não pode ser enviado pelo ERP."
+            )
+            logger.warning(f"Bloqueio de envio de status somente leitura Shopee ({order_sn}): {target_upper}")
+            return self._block_readonly_shopee_sync(
+                pedido=pedido,
+                ro_status=target_upper,
+                target_status=target_upper,
+                is_manual=is_manual,
+                evento="Status Bloqueado (Somente Leitura Shopee)",
+                message=ro_msg,
+            )
+
+        current_raw = getattr(pedido, 'shopee_order_status', None)
+        current_val = current_raw.value if hasattr(current_raw, "value") else current_raw
+        current_shopee_status = current_val.strip() if isinstance(current_val, str) else ""
+        current_local_upper = current_shopee_status.upper()
+        if current_local_upper in SHOPEE_READONLY_STATUSES:
+            ro_current_msg = (
+                f"Pedido Shopee {order_sn} encontra-se em status somente leitura ('{current_local_upper}') "
+                "e não pode ser avançado ou despachado pelo ERP."
+            )
+            logger.warning(f"Bloqueio de atualização em pedido Shopee somente leitura ({order_sn}): {current_local_upper}")
+            return self._block_readonly_shopee_sync(
+                pedido=pedido,
+                ro_status=current_local_upper,
+                target_status=target_shopee_status,
+                is_manual=is_manual,
+                evento="Status Bloqueado (Pedido Somente Leitura Shopee)",
+                message=ro_current_msg,
+            )
+
+        if not target_shopee_status:
+            logger.info(f"Nenhum status Shopee alvo determinado para pedido {order_sn}. Sincronização ignorada.")
+            return {
+                "success": True,
+                "status": "skipped",
+                "message": f"Nenhum status Shopee mapeado para o pedido {order_sn}.",
+                "target_status": None,
+            }
 
         logger.info(f"Status Shopee alvo determinado: {target_shopee_status} para pedido {order_sn}")
 
         # Se o pedido já avançou para um status igual ou superior na Shopee e o gatilho for automático, não regride nem reexecuta
-        current_shopee_status = getattr(pedido, 'shopee_order_status', None) or ''
-        curr_prio = STATUS_HIERARCHY.get(current_shopee_status.upper(), 0)
-        target_prio = STATUS_HIERARCHY.get(target_shopee_status.upper() if target_shopee_status else '', 0)
+        curr_prio = STATUS_HIERARCHY.get(current_local_upper, 0)
+        target_prio = STATUS_HIERARCHY.get(target_upper, 0)
 
         if not is_manual and curr_prio >= target_prio and curr_prio >= 20:
             logger.info(f"Pedido Shopee {order_sn} já está em '{current_shopee_status}' (nível {curr_prio}), que é igual ou superior ao status alvo '{target_shopee_status}' (nível {target_prio}). Nenhuma ação de despacho necessária.")
@@ -1828,7 +2190,7 @@ class ShopeeService:
         delivery_result = None
 
         # A) Status de Entrega (COMPLETED / ENTREGUE / TO_CONFIRM_RECEIVE)
-        if target_shopee_status in ['COMPLETED', 'completed', 'entregue', 'finalizado', 'delivered', 'TO_CONFIRM_RECEIVE', 'to_confirm_receive']:
+        if target_upper in ['COMPLETED', 'ENTREGUE', 'FINALIZADO', 'DELIVERED', 'TO_CONFIRM_RECEIVE']:
             delivery_result = self.update_tracking_status(
                 order_sn=order_sn,
                 logistics_status="logistics_delivery_done",
@@ -1838,7 +2200,7 @@ class ShopeeService:
             if not delivery_result.get("success"):
                 return {
                     "success": False,
-                    "status": "error",
+                    "status": delivery_result.get("status") or "error",
                     "message": delivery_result.get("message") or "Erro ao atualizar entrega na Shopee.",
                     "target_status": target_shopee_status,
                     "delivery_result": delivery_result
@@ -1849,42 +2211,61 @@ class ShopeeService:
                 pedido.data_finalizacao = datetime.now(timezone.utc).date()
 
         # B) Status de Envio (PROCESSED / SHIPPED / despachado)
-        elif target_shopee_status in ['PROCESSED', 'SHIPPED', 'despachado', 'shipped']:
+        elif target_upper in ['PROCESSED', 'SHIPPED', 'DESPACHADO']:
             ship_result = self.arrange_shipment(order_sn=order_sn, pedido=pedido)
+            current_local_status = str(getattr(pedido, "shopee_order_status", "") or "").upper()
+            if (
+                isinstance(ship_result, dict)
+                and ship_result.get("status") in ("warning", "error")
+                and current_local_status in ("", "UNPAID", "INVOICE_PENDING", "READY_TO_SHIP")
+            ):
+                return {
+                    "success": False,
+                    "status": ship_result["status"],
+                    "message": ship_result.get("message") or "Erro ao agendar envio na Shopee.",
+                    "target_status": target_shopee_status,
+                    "ship_result": ship_result,
+                }
+
             pickup_result = self.update_tracking_status(
                 order_sn=order_sn,
                 logistics_status="logistics_pickup_done",
                 pedido=pedido,
                 is_manual=is_manual
             )
-            if is_manual and not pickup_result.get("success"):
+            if not pickup_result.get("success") and (
+                is_manual or (isinstance(ship_result, dict) and ship_result.get("status") != "success")
+            ):
                 return {
                     "success": False,
-                    "status": "error",
+                    "status": pickup_result.get("status") or "error",
                     "message": pickup_result.get("message") or "Erro ao registrar despacho na Shopee.",
                     "target_status": target_shopee_status,
-                    "pickup_result": pickup_result
+                    "pickup_result": pickup_result,
+                    "ship_result": ship_result,
                 }
             if not pedido.data_despacho:
                 pedido.data_despacho = datetime.now(timezone.utc).date()
 
         # C) Status de Preparação (READY_TO_SHIP)
-        elif target_shopee_status in ['READY_TO_SHIP', 'ready_to_ship']:
+        elif target_upper == 'READY_TO_SHIP':
             # READY_TO_SHIP indica que o pedido está pronto para separação/preparação.
             # Na Shopee, o pedido já se encontra em READY_TO_SHIP após a compensação do pagamento
             # e validação da NF-e (INVOICE_PENDING -> READY_TO_SHIP).
             # Não chamamos arrange_shipment (ship_order) aqui, pois ship_order é a ação de despacho
             # (que move o pedido para PROCESSED/SHIPPED).
-            if not pedido.shopee_order_status or pedido.shopee_order_status in ['UNPAID', 'INVOICE_PENDING']:
+            if not pedido.shopee_order_status or str(pedido.shopee_order_status).strip().upper() == 'INVOICE_PENDING':
                 pedido.shopee_order_status = 'READY_TO_SHIP'
 
         # 4. Sincroniza detalhes atuais do pedido via Shopee API (v2.order.get_order_detail)
+        live_status_upper = ""
         try:
             order_detail = self.get_shopee_order_detail(order_sn)
             if order_detail:
                 current_status = order_detail.get('order_status')
                 if current_status:
                     pedido.shopee_order_status = str(current_status)
+                    live_status_upper = str(current_status).strip().upper()
                 
                 tracking_code = order_detail.get('tracking_number')
                 if tracking_code:
@@ -1907,15 +2288,33 @@ class ShopeeService:
 
         # Se a entrega foi transmitida com sucesso, assegura que localmente o status de entrega não seja perdido
         if delivery_result and delivery_result.get("success"):
-            if getattr(pedido, 'shopee_order_status', None) not in ["COMPLETED", "TO_CONFIRM_RECEIVE"]:
+            if (
+                getattr(pedido, 'shopee_order_status', None) not in ["COMPLETED", "TO_CONFIRM_RECEIVE"]
+                and live_status_upper not in SHOPEE_READONLY_STATUSES
+            ):
                 pedido.shopee_order_status = "TO_CONFIRM_RECEIVE"
 
         try:
             self.db.add(pedido)
             self.db.commit()
             self.db.refresh(pedido)
-        except Exception:
-            pass
+        except Exception as db_err:
+            self.db.rollback()
+            logger.warning(f"Erro ao persistir atualização de status Shopee no pedido #{getattr(pedido, 'id', None)}: {db_err}")
+
+        if live_status_upper in SHOPEE_READONLY_STATUSES:
+            ro_live_msg = (
+                f"Pedido Shopee {order_sn} encontra-se em status somente leitura ('{live_status_upper}') "
+                "na Shopee."
+            )
+            return self._block_readonly_shopee_sync(
+                pedido=pedido,
+                ro_status=live_status_upper,
+                target_status=target_shopee_status,
+                is_manual=is_manual,
+                evento="Status Bloqueado (Pedido Somente Leitura Shopee)",
+                message=ro_live_msg,
+            )
 
         is_success = True
         final_status = "success"
@@ -2040,7 +2439,7 @@ class ShopeeService:
             }
 
             logger.info(f"Enviando POST para {url} (file_type=4, order_sn={order_sn})")
-            resp = requests.post(url, params=params, data=data, files=files, timeout=20.0)
+            resp = self._request_with_retry("POST", url, params=params, data=data, files=files, timeout=20.0)
             res_json = {}
             try:
                 res_json = resp.json()
@@ -2083,7 +2482,7 @@ class ShopeeService:
                 files2 = {
                     'file': (f"NFe_{numero_nf or order_sn}.xml", xml_str, 'text/xml')
                 }
-                resp2 = requests.post(url, params=params2, data=data, files=files2, timeout=20.0)
+                resp2 = self._request_with_retry("POST", url, params=params2, data=data, files=files2, timeout=20.0)
                 try:
                     res_json2 = resp2.json()
                 except Exception:
@@ -2116,6 +2515,25 @@ class ShopeeService:
         self.db.commit()
         return True
 
+    @staticmethod
+    def verify_webhook_signature(
+        partner_key: str,
+        callback_url: str,
+        raw_body: bytes,
+        signature: str,
+    ) -> bool:
+        """Valida a assinatura HMAC-SHA256 oficial dos webhooks Push da Shopee."""
+        if not partner_key or not callback_url or raw_body is None or not signature:
+            return False
+        body_bytes = raw_body.encode("utf-8") if isinstance(raw_body, str) else raw_body
+        base_bytes = callback_url.encode("utf-8") + b"|" + body_bytes
+        expected = hmac.new(
+            partner_key.encode("utf-8"),
+            base_bytes,
+            hashlib.sha256,
+        ).hexdigest().lower()
+        return hmac.compare_digest(expected, signature.strip().lower())
+
     def process_shopee_webhook(self, payload: dict) -> Dict[str, Any]:
         """
         Processa notificações Push (Webhooks) oficiais da Shopee OpenAPI v2.
@@ -2142,7 +2560,7 @@ class ShopeeService:
 
         order_sn = str(raw_order_sn).strip()
 
-        # 1. Busca pedido no banco de dados com múltiplos fallbacks
+        # 1. Busca pedido no banco de dados com isolamento estrito por id_empresa
         pedido = self.db.query(models.Pedido).filter(
             models.Pedido.id_empresa == self.id_empresa,
             models.Pedido.shopee_order_sn == order_sn
@@ -2150,24 +2568,8 @@ class ShopeeService:
 
         if not pedido:
             pedido = self.db.query(models.Pedido).filter(
-                models.Pedido.shopee_order_sn == order_sn
-            ).first()
-
-        if not pedido:
-            pedido = self.db.query(models.Pedido).filter(
                 models.Pedido.id_empresa == self.id_empresa,
                 models.Pedido.observacao.ilike(f"%{order_sn}%")
-            ).first()
-
-        if not pedido:
-            pedido = self.db.query(models.Pedido).filter(
-                models.Pedido.observacao.ilike(f"%{order_sn}%")
-            ).first()
-
-        if not pedido and order_sn.isdigit():
-            pedido = self.db.query(models.Pedido).filter(
-                models.Pedido.id_empresa == self.id_empresa,
-                models.Pedido.id_sequencial == int(order_sn)
             ).first()
 
         if not pedido:
@@ -2177,9 +2579,6 @@ class ShopeeService:
                 "message": f"Webhook recebido, mas pedido {order_sn} não foi encontrado no banco de dados.",
                 "order_sn": order_sn
             }
-
-        if not getattr(pedido, 'shopee_order_sn', None):
-            pedido.shopee_order_sn = order_sn
 
         # Dicionários de rótulos amigáveis
         STATUS_SHOPEE_LABELS = {
@@ -2209,7 +2608,7 @@ class ShopeeService:
             'LOGISTICS_LOST': 'Extraviado'
         }
 
-        # 2. Converte data/hora do evento
+        # 2. Converte data/hora e resolve metadados do evento sem mutar o pedido ainda
         raw_ts = data.get("update_time") or payload.get("timestamp")
         data_evento = datetime.now(timezone.utc).isoformat()
         if raw_ts:
@@ -2227,37 +2626,22 @@ class ShopeeService:
 
         status_label = None
         log_label = None
+        st_str = None
         event_name = f"Webhook Shopee (Código {code})"
         comentario = f"Notificação Push da Shopee recebida via Webhook (Código {code})."
 
-        # Code 3: Atualização de Status do Pedido
-        if code == 3 or new_status:
-            if new_status:
-                st_str = str(new_status).strip().upper()
-                pedido.shopee_order_status = st_str
-                status_label = STATUS_SHOPEE_LABELS.get(st_str, st_str)
-                event_name = f"Webhook Shopee: Status alterado para {status_label}"
-                comentario = f"Notificação Push da Shopee recebida. Status do pedido atualizado para {status_label}."
-                
-                # Sincronização de datas conforme avanço do status
-                now_date = datetime.now(timezone.utc).date()
-                if st_str in ['SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED']:
-                    if not pedido.data_despacho:
-                        pedido.data_despacho = now_date
-                if st_str in ['COMPLETED', 'TO_CONFIRM_RECEIVE']:
-                    if not pedido.data_entrega:
-                        pedido.data_entrega = now_date
-                    if not pedido.data_finalizacao:
-                        pedido.data_finalizacao = now_date
+        if (code == 3 or new_status) and new_status:
+            st_str = str(new_status).strip().upper()
+            status_label = STATUS_SHOPEE_LABELS.get(st_str, st_str)
+            event_name = f"Webhook Shopee: Status alterado para {status_label}"
+            comentario = f"Notificação Push da Shopee recebida. Status do pedido atualizado para {status_label}."
 
-        # Code 4: Atualização de Rastreamento Logístico
+        clean_tracking = str(tracking_no).strip() if tracking_no is not None else ""
         if code == 4 or tracking_no or logistics_status:
-            if tracking_no and not pedido.shopee_tracking_number:
-                pedido.shopee_tracking_number = str(tracking_no)
             log_str = str(logistics_status).strip().upper() if logistics_status else None
             log_label = LOGISTICS_STATUS_LABELS.get(log_str, logistics_status)
-            event_name = f"Webhook Shopee: Rastreio atualizado ({log_label or tracking_no})"
-            comentario = f"Notificação Push de Rastreio recebida. Código: {tracking_no or pedido.shopee_tracking_number or 'N/A'}, Situação Logística: {log_label or 'N/A'}."
+            event_name = f"Webhook Shopee: Rastreio atualizado ({log_label or clean_tracking or tracking_no})"
+            comentario = f"Notificação Push de Rastreio recebida. Código: {clean_tracking or getattr(pedido, 'shopee_tracking_number', None) or 'N/A'}, Situação Logística: {log_label or 'N/A'}."
 
         if code == 7:
             event_name = "Webhook Shopee: Cancelamento solicitado pelo comprador"
@@ -2267,7 +2651,56 @@ class ShopeeService:
             event_name = "Webhook Shopee: Solicitação de devolução/reembolso"
             comentario = f"Notificação de Devolução/Reembolso recebida da Shopee. Dados: {data}."
 
-        # 3. Grava ocorrência completa no histórico do pedido
+        # 3. Verifica deduplicação ANTES de aplicar qualquer mutação no pedido
+        resolved_status = st_str if st_str else getattr(pedido, 'shopee_order_status', None)
+        resolved_tracking = clean_tracking or getattr(pedido, 'shopee_tracking_number', None) or None
+        existing_history = getattr(pedido, 'shopee_historico', None)
+        if isinstance(existing_history, list):
+            expected_status = st_str if st_str else None
+            expected_tracking = clean_tracking if clean_tracking else None
+            is_duplicate = any(
+                isinstance(h, dict)
+                and h.get("origem") == "webhook_shopee"
+                and h.get("code") == code
+                and h.get("data_evento") == data_evento
+                and (expected_status is None or h.get("status_shopee") == expected_status)
+                and h.get("logistics_status") == logistics_status
+                and (expected_tracking is None or h.get("tracking_number") == expected_tracking)
+                for h in existing_history
+            )
+            if is_duplicate:
+                logger.info(
+                    f"Webhook Shopee duplicado ignorado para pedido {order_sn} (code={code}, data_evento={data_evento})."
+                )
+                return {
+                    "success": True,
+                    "deduplicated": True,
+                    "message": f"Webhook Shopee ({event_name}) já registrado anteriormente para o pedido {order_sn}.",
+                    "order_sn": order_sn,
+                    "shopee_order_status": getattr(pedido, 'shopee_order_status', None),
+                }
+
+        # 4. Aplica mutações no pedido somente para eventos inéditos
+        if not getattr(pedido, 'shopee_order_sn', None):
+            pedido.shopee_order_sn = order_sn
+
+        if st_str:
+            pedido.shopee_order_status = st_str
+            now_date = datetime.now(timezone.utc).date()
+            if st_str in ['SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED']:
+                if not pedido.data_despacho:
+                    pedido.data_despacho = now_date
+            if st_str in ['COMPLETED', 'TO_CONFIRM_RECEIVE']:
+                if not pedido.data_entrega:
+                    pedido.data_entrega = now_date
+                if not pedido.data_finalizacao:
+                    pedido.data_finalizacao = now_date
+
+        if code == 4 or tracking_no or logistics_status:
+            if clean_tracking and clean_tracking != (getattr(pedido, 'shopee_tracking_number', None) or ""):
+                pedido.shopee_tracking_number = clean_tracking
+
+        # 5. Grava ocorrência completa no histórico do pedido
         hist_entry = {
             "data_hora": datetime.now(timezone.utc).isoformat(),
             "data_evento": data_evento,
@@ -2275,12 +2708,12 @@ class ShopeeService:
             "evento": event_name,
             "origem": "webhook_shopee",
             "code": code,
-            "status": getattr(pedido, 'shopee_order_status', None),
-            "status_shopee": getattr(pedido, 'shopee_order_status', None),
+            "status": resolved_status,
+            "status_shopee": resolved_status,
             "nome_referencia": status_label or log_label or event_name,
             "logistics_status": logistics_status,
-            "tracking_code": getattr(pedido, 'shopee_tracking_number', None) or (str(tracking_no) if tracking_no else None),
-            "tracking_number": getattr(pedido, 'shopee_tracking_number', None) or (str(tracking_no) if tracking_no else None),
+            "tracking_code": resolved_tracking,
+            "tracking_number": resolved_tracking,
             "comentario": comentario,
             "status_retorno": "success",
             "sucesso": True,
@@ -2293,8 +2726,23 @@ class ShopeeService:
             self.db.add(pedido)
             self.db.commit()
             self.db.refresh(pedido)
-        except Exception:
-            pass
+        except Exception as db_err:
+            self.db.rollback()
+            log_error(
+                "SHOPEE",
+                "webhook",
+                "process_shopee_webhook",
+                ShopeeErrorCode.ORDER_SYNC,
+                f"Erro ao persistir atualização de status Shopee no pedido #{getattr(pedido, 'id', None)}: {db_err}",
+                exc=db_err,
+                context={"id_empresa": self.id_empresa, "order_sn": order_sn, "code": code},
+            )
+            return {
+                "success": False,
+                "message": f"Erro ao persistir atualização de status Shopee para o pedido {order_sn}: {db_err}",
+                "order_sn": order_sn,
+                "shopee_order_status": getattr(pedido, 'shopee_order_status', None),
+            }
 
         return {
             "success": True,

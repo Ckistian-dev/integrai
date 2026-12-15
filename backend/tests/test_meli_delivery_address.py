@@ -223,6 +223,246 @@ class TestMeliDeliveryAddress(unittest.TestCase):
         self.assertEqual(cliente.numero, "6277")
         self.assertEqual(cliente.complemento, "Quadra c lote 9 Referencia: lote C-09")
 
+    def test_extract_delivery_address_supports_full_state_name_string_city_and_empty_receiver_address(self):
+        """Empty receiver_address dict must fall back to destination.shipping_address, string city/neighborhood, and full state names in billing_info."""
+        shipment_details = {
+            "receiver_address": {},
+            "destination": {
+                "shipping_address": {
+                    "street_name": "Rua das Samambaias",
+                    "street_number": "1 Q7",
+                    "comment": "Casa de esquina",
+                    "zip_code": "64900-000",
+                    "city": "Bom Jesus",
+                    "neighborhood": "Cidade Jardim",
+                    "state": None,
+                    "country": {"id": "BR"},
+                }
+            },
+        }
+        billing_info = {
+            "additional_info": [
+                {"type": "STATE_NAME", "value": "Piauí"},
+            ]
+        }
+
+        addr = self.service._extract_delivery_address(shipment_details, billing_info)
+
+        self.assertEqual(addr["cep"], "64900000")
+        self.assertEqual(addr["logradouro"], "Rua das Samambaias")
+        self.assertEqual(addr["numero"], "1 Q7")
+        self.assertEqual(addr["complemento"], "Casa de esquina")
+        self.assertEqual(addr["cidade"], "Bom Jesus")
+        self.assertEqual(addr["bairro"], "Cidade Jardim")
+        self.assertEqual(addr["estado"], models.EstadoEnum.PI)
+
+    def test_extract_delivery_address_falls_back_to_address_line_and_viacep(self):
+        """When street_name is masked/empty, extract from address_line or ViaCEP for valid 8-digit CEP."""
+        shipment_with_line = {
+            "receiver_address": {
+                "street_name": "XXXXXXX",
+                "street_number": "",
+                "address_line": "Rua das Flores, 45",
+                "zip_code": "01001000",
+                "city": {"name": "São Paulo"},
+                "state": {"id": "BR-SP"},
+                "country": {"id": "BR"},
+                "neighborhood": {"name": "Sé"},
+            }
+        }
+        with patch("app.core.service.meli_service.requests.get") as mock_get:
+            addr_line = self.service._extract_delivery_address(shipment_with_line)
+        mock_get.assert_not_called()
+        self.assertEqual(addr_line["logradouro"], "Rua das Flores")
+        self.assertEqual(addr_line["numero"], "45")
+
+        shipment_viacep = {
+            "receiver_address": {
+                "street_name": "XXXXXXX",
+                "street_number": "100",
+                "zip_code": "01001-000",
+                "city": None,
+                "neighborhood": None,
+                "state": None,
+            }
+        }
+        viacep_resp = MagicMock(status_code=200)
+        viacep_resp.json.return_value = {
+            "cep": "01001-000",
+            "logradouro": "Praça da Sé",
+            "bairro": "Sé",
+            "localidade": "São Paulo",
+            "uf": "SP",
+        }
+        with patch("app.core.service.meli_service.requests.get", return_value=viacep_resp):
+            addr_vc = self.service._extract_delivery_address(shipment_viacep)
+        self.assertEqual(addr_vc["logradouro"], "Praça da Sé")
+        self.assertEqual(addr_vc["bairro"], "Sé")
+        self.assertEqual(addr_vc["cidade"], "São Paulo")
+        self.assertEqual(addr_vc["estado"], models.EstadoEnum.SP)
+
+    def test_import_order_pack_unification_and_missing_doc_and_customer_fallback(self):
+        """import_order must: (1) not crash when buyer has no doc_number, (2) sync missing address on pack unification, (3) fall back to buyer.billing_info and existing customer address."""
+        prod = models.Produto(
+            id_empresa=1,
+            id_sequencial=10,
+            sku="SKU-ML-ADDR",
+            descricao="Produto ML",
+            unidade=models.ProdutoUnidadeEnum.un,
+            tipo_produto=models.ProdutoTipoEnum.mercadoria_revenda,
+            preco=100.0,
+            custo=50.0,
+            situacao=True,
+            origem=models.ProdutoOrigemEnum.nacional,
+        )
+        self.db.add(prod)
+        self.db.commit()
+
+        def _make_resp(payload, status=200):
+            resp = MagicMock()
+            resp.status_code = status
+            resp.json.return_value = payload
+            resp.raise_for_status = MagicMock()
+            return resp
+
+        # Order 1 in pack: no doc_number, masked receiver_address, no /billing_info, only buyer.billing_info partial
+        ml_order_1 = {
+            "id": 910001,
+            "pack_id": 777001,
+            "date_created": "2026-12-08T10:00:00Z",
+            "buyer": {
+                "id": 555001,
+                "nickname": "COMPRADOR_ML",
+                "first_name": "João",
+                "last_name": "Silva",
+            },
+            "shipping": {"id": 881001, "cost": 15.0},
+            "payments": [{"payment_type_id": "credit_card", "payment_method_id": "visa"}],
+            "order_items": [{"item": {"id": "MLB1", "title": "Produto ML", "seller_sku": "SKU-ML-ADDR"}, "quantity": 1, "unit_price": 100.0}],
+        }
+        ship_1 = {
+            "id": 881001,
+            "status": "pending",
+            "receiver_address": {
+                "street_name": "XXXXXXX",
+                "street_number": "XXXXXXX",
+                "zip_code": None,
+                "city": {"name": "Bom Jesus"},
+                "state": {"id": "BR-PI"},
+                "country": {"id": "BR"},
+                "neighborhood": None,
+            },
+        }
+        # Order 2 in same pack: brings full unmasked address
+        ml_order_2 = {
+            "id": 910002,
+            "pack_id": 777001,
+            "date_created": "2026-12-08T10:01:00Z",
+            "buyer": {
+                "id": 555001,
+                "nickname": "COMPRADOR_ML",
+                "first_name": "João",
+                "last_name": "Silva",
+            },
+            "shipping": {"id": 881002, "cost": 0.0},
+            "payments": [{"payment_type_id": "credit_card", "payment_method_id": "visa"}],
+            "order_items": [{"item": {"id": "MLB1", "title": "Produto ML", "seller_sku": "SKU-ML-ADDR"}, "quantity": 1, "unit_price": 100.0}],
+        }
+        ship_2 = {
+            "id": 881002,
+            "status": "ready_to_ship",
+            "receiver_address": {
+                "street_name": "Rua das Samambaias",
+                "street_number": "1 Q7",
+                "comment": "Casa de esquina",
+                "zip_code": "64900-000",
+                "city": {"name": "Bom Jesus"},
+                "state": {"id": "BR-PI"},
+                "country": {"id": "BR"},
+                "neighborhood": {"name": "Cidade Jardim"},
+            },
+        }
+
+        async def _fake_get(url, *args, **kwargs):
+            if url.endswith("/orders/910001"):
+                return _make_resp(ml_order_1)
+            if url.endswith("/orders/910002"):
+                return _make_resp(ml_order_2)
+            if url.endswith("/shipments/881001"):
+                return _make_resp(ship_1)
+            if url.endswith("/shipments/881002"):
+                return _make_resp(ship_2)
+            if "/billing_info" in url:
+                return _make_resp({}, status=404)
+            return _make_resp({}, status=404)
+
+        mock_client = AsyncMock()
+        mock_client.get.side_effect = _fake_get
+        mock_client.aclose = AsyncMock()
+
+        with patch.object(self.service, "get_client", new=AsyncMock(return_value=mock_client)):
+            pedido_1 = asyncio.run(self.service.import_order("910001"))
+            self.assertEqual(pedido_1.endereco_cidade, "Bom Jesus")
+
+            merged = asyncio.run(self.service.import_order("910002"))
+            self.assertEqual(merged.id, pedido_1.id)
+            self.assertEqual(merged.endereco_cep, "64900000")
+            self.assertEqual(merged.endereco_logradouro, "Rua das Samambaias")
+            self.assertEqual(merged.endereco_numero, "1 Q7")
+            self.assertEqual(merged.endereco_bairro, "Cidade Jardim")
+            self.assertEqual(merged.endereco_complemento, "Casa de esquina")
+            self.assertEqual(merged.endereco_estado, models.EstadoEnum.PI)
+
+        # Order 3 for the same customer (now with complete address in DB), masked shipment with matching CEP
+        ml_order_3 = {
+            "id": 910003,
+            "date_created": "2026-12-08T11:00:00Z",
+            "buyer": {
+                "id": 555001,
+                "nickname": "COMPRADOR_ML",
+                "first_name": "João",
+                "last_name": "Silva",
+            },
+            "shipping": {"id": 881003, "cost": 10.0},
+            "payments": [{"payment_type_id": "pix", "payment_method_id": "pix"}],
+            "order_items": [{"item": {"id": "MLB1", "title": "Produto ML", "seller_sku": "SKU-ML-ADDR"}, "quantity": 1, "unit_price": 100.0}],
+        }
+        ship_3 = {
+            "id": 881003,
+            "status": "pending",
+            "receiver_address": {
+                "street_name": "XXXXXXX",
+                "street_number": "1 Q7",
+                "comment": "Casa de esquina",
+                "zip_code": "64900-000",
+                "city": {"name": "Bom Jesus"},
+                "state": {"id": "BR-PI"},
+                "country": {"id": "BR"},
+                "neighborhood": None,
+            },
+        }
+        async def _fake_get_3(url, *args, **kwargs):
+            if url.endswith("/orders/910003"):
+                return _make_resp(ml_order_3)
+            if url.endswith("/shipments/881003"):
+                return _make_resp(ship_3)
+            return _make_resp({}, status=404)
+
+        mock_client_3 = AsyncMock()
+        mock_client_3.get.side_effect = _fake_get_3
+        mock_client_3.aclose = AsyncMock()
+
+        viacep_unico = MagicMock(status_code=200)
+        viacep_unico.json.return_value = {"cep": "64900-000", "logradouro": "", "bairro": "", "localidade": "Bom Jesus", "uf": "PI"}
+
+        with patch.object(self.service, "get_client", new=AsyncMock(return_value=mock_client_3)), \
+             patch("app.core.service.meli_service.requests.get", return_value=viacep_unico):
+            pedido_3 = asyncio.run(self.service.import_order("910003"))
+
+        self.assertEqual(pedido_3.endereco_cep, "64900000")
+        self.assertEqual(pedido_3.endereco_logradouro, "Rua das Samambaias")
+        self.assertEqual(pedido_3.endereco_bairro, "Cidade Jardim")
+
 
 if __name__ == "__main__":
     unittest.main()

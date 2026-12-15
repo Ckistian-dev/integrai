@@ -10,7 +10,13 @@ import { Save, X, Loader2, RefreshCw, ChevronDown, ChevronRight, Plug, ExternalL
 import { toast } from 'react-toastify';
 import { MODULE_MAP, HUMAN_MODEL_NAMES, Breadcrumb } from '../components/layout/breadcrumbUtils';
 import { isValidCpf, isValidCnpj } from '../utils/validators';
-import { isValidCepFormat, lookupCepAddress, applyCepAddressToFormData } from '../utils/cepLookup';
+import {
+  isValidCepFormat,
+  lookupCepAddress,
+  applyCepAddressToFormData,
+  initQueriedCepsFromRecord,
+  shouldTriggerCepLookup,
+} from '../utils/cepLookup';
 import { isPedidoImportado } from '../utils/pedidoCalculos';
 
 const GenericForm = ({ modelName: propModelName, propId }) => {
@@ -137,7 +143,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
 
   // Refs para evitar disparos repetidos de busca de CNPJ e CEP
   const lastQueriedCnpjRef = useRef(null);
-  const lastQueriedCepRef = useRef(null);
+  const lastQueriedCepRef = useRef({ cep: null, endereco_cep: null });
 
   // Funções utilitárias para validar formato de CNPJ antes de consultar APIs externas
   const isValidCnpjFormat = (cnpj) => {
@@ -459,9 +465,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
           if (itemRes.data?.cpf_cnpj) {
             lastQueriedCnpjRef.current = String(itemRes.data.cpf_cnpj).replace(/\D/g, '');
           }
-          if (itemRes.data?.cep) {
-            lastQueriedCepRef.current = String(itemRes.data.cep).replace(/\D/g, '');
-          }
+          lastQueriedCepRef.current = initQueriedCepsFromRecord(itemRes.data);
 
           // 🎯 CORREÇÃO: Evita que o preenchimento automático de endereço 
           // sobreponha o endereço já salvo no pedido ao carregar o formulário.
@@ -541,9 +545,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
           if (clonedData?.cpf_cnpj) {
             lastQueriedCnpjRef.current = String(clonedData.cpf_cnpj).replace(/\D/g, '');
           }
-          if (clonedData?.cep) {
-            lastQueriedCepRef.current = String(clonedData.cep).replace(/\D/g, '');
-          }
+          lastQueriedCepRef.current = initQueriedCepsFromRecord(clonedData);
 
         } catch (err) {
           toast.error("Erro ao carregar dados para duplicação.");
@@ -568,10 +570,11 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
     const cep = String(cepValue).replace(/\D/g, '');
     if (!isValidCepFormat(cep)) return;
 
+    const fieldKey = isDeliveryAddress ? 'endereco_cep' : 'cep';
     const address = await lookupCepAddress(cep);
     if (!address) {
-      if (lastQueriedCepRef.current === cep) {
-        lastQueriedCepRef.current = null;
+      if (lastQueriedCepRef.current?.[fieldKey] === cep) {
+        lastQueriedCepRef.current[fieldKey] = null;
       }
       return;
     }
@@ -674,12 +677,10 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
     });
 
     // Dispara busca de CEP se for o campo 'cep' ou 'endereco_cep' e tiver 8 dígitos válidos e novos
-    if (name === 'cep' || name === 'endereco_cep') {
+    if (shouldTriggerCepLookup(name, val, formData, lastQueriedCepRef.current)) {
       const cleanCep = String(val).replace(/\D/g, '');
-      if (isValidCepFormat(cleanCep) && cleanCep !== lastQueriedCepRef.current) {
-        lastQueriedCepRef.current = cleanCep;
-        fetchAddressFromCep(cleanCep, name === 'endereco_cep');
-      }
+      lastQueriedCepRef.current[name] = cleanCep;
+      fetchAddressFromCep(cleanCep, name === 'endereco_cep');
     }
 
     // Dispara validação e busca se for o campo 'cpf_cnpj'
@@ -750,7 +751,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
           endereco_complemento: cliente.complemento || '',
           endereco_bairro: cliente.bairro || '',
           endereco_cidade: cliente.cidade || '',
-          endereco_estado: cliente.estado || '',
+          endereco_estado: cliente.estado || null,
         }));
       })
       .catch(err => {

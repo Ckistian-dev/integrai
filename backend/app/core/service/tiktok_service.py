@@ -536,6 +536,31 @@ class TiktokService:
         except Exception:
             return None
 
+    _ADDR_ABBREV_MAP = {
+        "av": "avenida",
+        "r": "rua",
+        "tv": "travessa",
+        "al": "alameda",
+        "rod": "rodovia",
+        "est": "estrada",
+        "pca": "praca",
+        "ap": "apartamento",
+        "apto": "apartamento",
+        "bl": "bloco",
+        "cj": "conjunto",
+        "conj": "conjunto",
+        "lj": "loja",
+        "sl": "sala",
+        "lt": "lote",
+        "qd": "quadra",
+    }
+
+    _DETAIL_STREET_PREFIX_RE = re.compile(
+        r"(?<!\w)(?:rua|r\.|av\.?|avenida|travessa|tv\.?|alameda|al\.?|rodovia|rod\.?|"
+        r"estrada|est\.?|pra[çc]a|p[çc]a\.?|largo|servid[ãa]o|beco|viela)\b",
+        re.IGNORECASE,
+    )
+
     @staticmethod
     def _normalize_addr_cmp(text: str | None) -> str:
         if not text:
@@ -548,12 +573,20 @@ class TiktokService:
         return re.sub(r"\s+", " ", cleaned).strip()
 
     @classmethod
+    def _normalize_addr_cmp_expanded(cls, text: str | None) -> str:
+        norm = cls._normalize_addr_cmp(text)
+        if not norm:
+            return ""
+        tokens = [cls._ADDR_ABBREV_MAP.get(tok, tok) for tok in norm.split()]
+        return " ".join(tokens)
+
+    @classmethod
     def _is_redundant_complement_part(cls, text: str, known_fields: list[str]) -> bool:
-        norm_text = cls._normalize_addr_cmp(text)
+        norm_text = cls._normalize_addr_cmp_expanded(text)
         if not norm_text:
             return True
         normalized_known = sorted(
-            {cls._normalize_addr_cmp(f) for f in known_fields if f and cls._normalize_addr_cmp(f)},
+            {cls._normalize_addr_cmp_expanded(f) for f in known_fields if f and cls._normalize_addr_cmp_expanded(f)},
             key=len,
             reverse=True,
         )
@@ -566,6 +599,52 @@ class TiktokService:
             if not remaining:
                 return True
         return not remaining
+
+    @classmethod
+    def _extract_from_address_detail(
+        cls,
+        address_detail: str,
+        known_numero: str | None = None,
+    ) -> tuple[str | None, str | None, str | None, str | None]:
+        """Extrai (bairro, logradouro, numero, complemento) de strings concatenadas como 'Centro Av. X 415 Loja'."""
+        detail = str(address_detail or "").strip()
+        if not detail:
+            return None, None, None, None
+        m_street = cls._DETAIL_STREET_PREFIX_RE.search(detail)
+        if not m_street:
+            return None, None, None, None
+
+        bairro_cand = detail[:m_street.start()].strip(" ,-/") or None
+        street_rest = detail[m_street.start():].strip()
+        if not street_rest:
+            return bairro_cand, None, None, None
+
+        logradouro_cand = None
+        numero_cand = None
+        comp_cand = None
+
+        if known_numero and str(known_numero).upper() != "S/N":
+            m_known = re.search(rf"(?<!\w){re.escape(str(known_numero).strip())}(?!\w)", street_rest, re.IGNORECASE)
+            if m_known:
+                logradouro_cand = street_rest[:m_known.start()].strip(" ,-/") or None
+                numero_cand = str(known_numero).strip()
+                comp_cand = street_rest[m_known.end():].strip(" ,-/") or None
+
+        if logradouro_cand is None:
+            # Procura primeiro token numérico isolado após o prefixo da via (evita cortar 'Av.' ou 'Rua')
+            after_prefix = street_rest[len(m_street.group(0)):]
+            m_num = re.search(r"(?:^|\s)(?:n[º°.]?\s*)?(\d+[a-zA-Z]?(?:\s+[qQlL]\d+)?|s/?n)(?!\s+d[aeo]s?\b)(?=\s|$|,)", after_prefix, re.IGNORECASE)
+            if m_num:
+                split_pos = len(m_street.group(0)) + m_num.start()
+                end_pos = len(m_street.group(0)) + m_num.end()
+                logradouro_cand = street_rest[:split_pos].strip(" ,-/") or None
+                raw_n = m_num.group(1).strip()
+                numero_cand = "S/N" if raw_n.upper() in ("SN", "S/N") else raw_n
+                comp_cand = street_rest[end_pos:].strip(" ,-/") or None
+            else:
+                logradouro_cand = street_rest
+
+        return bairro_cand, logradouro_cand, numero_cand, comp_cand
 
     @classmethod
     def _map_payment_method(cls, method_str: str | None) -> tuple[FiscalPagamentoEnum, str]:
@@ -630,12 +709,12 @@ class TiktokService:
 
         is_br_layout = False
         if not is_masked and line1 and line2:
-            if line3 or line4 or line1_matches_district or line2_is_street:
+            if line1_matches_district or line2_is_street:
                 is_br_layout = True
-            elif (
-                not line1_is_street
-                and len(line2) > len(line1)
-                and not cls._SHORT_NON_STREET_RE.match(line2)
+            elif not line1_is_street and (
+                line3
+                or line4
+                or (len(line2) > len(line1) and not cls._SHORT_NON_STREET_RE.match(line2))
             ):
                 is_br_layout = True
 
@@ -679,11 +758,7 @@ class TiktokService:
                 else:
                     logradouro = line2
 
-            extra_sources = [line3, line4]
-            if address_detail and address_detail not in (line1, line2, line3, line4, full_address):
-                extra_sources.append(address_detail)
-
-            for extra in extra_sources:
+            for extra in (line3, line4):
                 if not extra:
                     continue
                 extra_parts = [p.strip() for p in extra.split(",") if p.strip()] if "," in extra else [extra]
@@ -698,7 +773,22 @@ class TiktokService:
                     if ep not in complemento_parts:
                         complemento_parts.append(ep)
         else:
-            logradouro = line1 or None
+            if line1 and "," in line1 and line1_is_street:
+                l1_parts = [p.strip() for p in line1.split(",") if p.strip()]
+                if l1_parts:
+                    logradouro = l1_parts[0]
+                    for part in l1_parts[1:]:
+                        if numero is None:
+                            parsed_num, rem = cls._parse_number_and_complement(part)
+                            if parsed_num is not None:
+                                numero = parsed_num
+                                if rem:
+                                    complemento_parts.append(rem)
+                                continue
+                        complemento_parts.append(part)
+            else:
+                logradouro = line1 or None
+
             if line2:
                 if len(line2) > 20:
                     parsed_num, rem = cls._parse_number_and_complement(line2)
@@ -711,12 +801,12 @@ class TiktokService:
                         rem = line2[20:].strip()
                         if rem:
                             complemento_parts.append(rem)
-                else:
+                elif numero is None:
                     numero = line2
-            extra_sources = [line3, line4]
-            if address_detail and address_detail not in (line1, line2, line3, line4, full_address):
-                extra_sources.append(address_detail)
-            for extra in extra_sources:
+                else:
+                    complemento_parts.append(line2)
+
+            for extra in (line3, line4):
                 if not extra:
                     continue
                 extra_parts = [p.strip() for p in extra.split(",") if p.strip()] if "," in extra else [extra]
@@ -801,6 +891,21 @@ class TiktokService:
             if not logradouro:
                 logradouro = full_address
 
+        # Fallback estruturado via address_detail quando logradouro/bairro ainda estiverem ausentes
+        if address_detail and (not logradouro or not bairro):
+            d_bairro, d_logr, d_num, d_comp = cls._extract_from_address_detail(
+                address_detail,
+                known_numero=numero,
+            )
+            if not bairro and d_bairro:
+                bairro = d_bairro
+            if not logradouro and d_logr:
+                logradouro = d_logr
+            if (not numero or str(numero).upper() == "S/N") and d_num:
+                numero = d_num
+            if d_comp and d_comp not in complemento_parts:
+                complemento_parts.append(d_comp)
+
         # ViaCEP: consultar apenas quando CEP tem 8 dígitos e falta algum campo essencial
         if len(cep_digits) == 8 and (not logradouro or not bairro or not cidade or not estado):
             viacep_data = cls._lookup_viacep(cep_digits)
@@ -856,6 +961,17 @@ class TiktokService:
             seen_comp_norms.add(ep_norm)
             deduped_complemento.append(ep)
 
+        if address_detail and address_detail not in (line1, line2, line3, line4, full_address):
+            extra_detail_parts = [p.strip() for p in address_detail.split(",") if p.strip()] if "," in address_detail else [address_detail]
+            for ep in extra_detail_parts:
+                if cls._is_redundant_complement_part(ep, [*known_fields, *deduped_complemento]):
+                    continue
+                ep_norm = cls._normalize_addr_cmp(ep)
+                if ep_norm in seen_comp_norms:
+                    continue
+                seen_comp_norms.add(ep_norm)
+                deduped_complemento.append(ep)
+
         complemento_raw = ", ".join(deduped_complemento) if deduped_complemento else None
         return {
             "cep": cep,
@@ -866,6 +982,37 @@ class TiktokService:
             "numero": (str(numero).strip() or "S/N")[:20],
             "complemento": str(complemento_raw).strip()[:100] if complemento_raw and str(complemento_raw).strip() else None,
         }
+
+    @classmethod
+    def _merge_address_with_customer_fallback(cls, parsed_address: dict, cliente_erp) -> dict:
+        """Completa campos de endereço ausentes no pedido com o cadastro do cliente apenas quando compatível."""
+        merged = dict(parsed_address or {})
+        if not cliente_erp:
+            return merged
+
+        order_cep = "".join(filter(str.isdigit, str(merged.get("cep") or "")))
+        cust_cep = "".join(filter(str.isdigit, str(getattr(cliente_erp, "cep", None) or "")))
+        if order_cep and cust_cep and order_cep != cust_cep:
+            return merged
+
+        order_uf = cls._normalize_uf(merged.get("estado"))
+        cust_uf = cls._normalize_uf(getattr(cliente_erp, "estado", None))
+        if order_uf and cust_uf and order_uf != cust_uf:
+            return merged
+
+        for field in ("cep", "estado", "cidade", "bairro", "logradouro", "complemento"):
+            if not merged.get(field):
+                cust_val = getattr(cliente_erp, field, None)
+                if not cls._is_masked_or_empty(cust_val):
+                    merged[field] = str(cust_val).strip()
+
+        cur_num = str(merged.get("numero") or "").strip()
+        if not cur_num or cur_num.upper() == "S/N":
+            cust_num = getattr(cliente_erp, "numero", None)
+            if not cls._is_masked_or_empty(cust_num) and str(cust_num).strip().upper() != "S/N":
+                merged["numero"] = str(cust_num).strip()[:20]
+
+        return merged
 
     @staticmethod
     def _is_date_only_string(val) -> bool:
@@ -1359,6 +1506,7 @@ class TiktokService:
             address = order_data.get("recipient_address") or {}
             parsed_address = self._parse_tiktok_address(address)
             cliente_erp = self._find_or_create_customer(order_data, parsed_address=parsed_address)
+            parsed_address = self._merge_address_with_customer_fallback(parsed_address, cliente_erp)
 
             itens_erp = []
             produtos_criados = []

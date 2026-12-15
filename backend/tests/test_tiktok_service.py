@@ -2720,3 +2720,230 @@ def test_find_or_create_customer_whitespace_nome_id_seq_backfill_and_dummy_cnpj_
     finally:
         db.close()
 
+
+def test_parse_tiktok_address_avoids_duplicating_address_detail_with_complement_and_street_abbrev():
+    with patch("app.core.service.tiktok_service.requests.get") as mock_get:
+        parsed_same = TiktokService._parse_tiktok_address({
+            "postal_code": "29360-000",
+            "address_line1": "Centro",
+            "address_line2": "Av. Nossa Senhora da Penha, 415",
+            "address_line3": "Loja",
+            "address_detail": "Centro Av. Nossa Senhora da Penha 415 Loja",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "Espírito Santo"},
+                {"address_level_name": "CITY", "address_name": "Castelo"},
+            ],
+        })
+    mock_get.assert_not_called()
+    assert parsed_same["bairro"] == "Centro"
+    assert parsed_same["logradouro"] == "Av. Nossa Senhora da Penha"
+    assert parsed_same["numero"] == "415"
+    assert parsed_same["complemento"] == "Loja"
+
+    with patch("app.core.service.tiktok_service.requests.get") as mock_get:
+        parsed_expanded = TiktokService._parse_tiktok_address({
+            "postal_code": "29360-000",
+            "address_line1": "Centro",
+            "address_line2": "Avenida Nossa Senhora da Penha, 415",
+            "address_line3": "Loja",
+            "address_detail": "Centro Av. Nossa Senhora da Penha 415 Loja",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "Espírito Santo"},
+                {"address_level_name": "CITY", "address_name": "Castelo"},
+            ],
+        })
+    mock_get.assert_not_called()
+    assert parsed_expanded["complemento"] == "Loja"
+
+
+def test_parse_tiktok_address_line1_street_line2_number_with_line3_complement():
+    with patch("app.core.service.tiktok_service.requests.get") as mock_get:
+        parsed = TiktokService._parse_tiktok_address({
+            "postal_code": "29360-000",
+            "address_line1": "Av. Nossa Senhora da Penha",
+            "address_line2": "415",
+            "address_line3": "Loja",
+            "address_detail": "Centro Av. Nossa Senhora da Penha 415 Loja",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "Espírito Santo"},
+                {"address_level_name": "CITY", "address_name": "Castelo"},
+                {"address_level_name": "DISTRICT", "address_name": "Centro"},
+            ],
+        })
+    mock_get.assert_not_called()
+    assert parsed["logradouro"] == "Av. Nossa Senhora da Penha"
+    assert parsed["numero"] == "415"
+    assert parsed["bairro"] == "Centro"
+    assert parsed["complemento"] == "Loja"
+
+
+def test_parse_tiktok_address_extracts_from_address_detail_when_lines_empty_and_cep_unico():
+    viacep_unico = MagicMock(status_code=200)
+    viacep_unico.json.return_value = {
+        "cep": "29360-000",
+        "logradouro": "",
+        "bairro": "",
+        "localidade": "Castelo",
+        "uf": "ES",
+    }
+    with patch("app.core.service.tiktok_service.requests.get", return_value=viacep_unico):
+        parsed = TiktokService._parse_tiktok_address({
+            "postal_code": "29360-000",
+            "address_line1": "",
+            "address_line2": "415",
+            "address_line3": "Loja",
+            "address_detail": "Centro Av. Nossa Senhora da Penha 415 Loja",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "Espírito Santo"},
+                {"address_level_name": "CITY", "address_name": "Castelo"},
+            ],
+        })
+    assert parsed["cep"] == "29360000"
+    assert parsed["estado"] == "ES"
+    assert parsed["cidade"] == "Castelo"
+    assert parsed["bairro"] == "Centro"
+    assert parsed["logradouro"] == "Av. Nossa Senhora da Penha"
+    assert parsed["numero"] == "415"
+    assert parsed["complemento"] == "Loja"
+
+    with patch("app.core.service.tiktok_service.requests.get") as mock_get:
+        parsed_bom_jesus = TiktokService._parse_tiktok_address({
+            "postal_code": "64900-000",
+            "address_line1": "****",
+            "address_line2": "1 Q7",
+            "address_detail": "Cidade Jardim Rua das Samambaias 1 Q7 Casa de esquina",
+            "district_info": [
+                {"address_level_name": "STATE", "address_name": "Piauí"},
+                {"address_level_name": "CITY", "address_name": "Bom Jesus"},
+            ],
+        })
+    mock_get.assert_not_called()
+    assert parsed_bom_jesus["bairro"] == "Cidade Jardim"
+    assert parsed_bom_jesus["logradouro"] == "Rua das Samambaias"
+    assert parsed_bom_jesus["numero"] == "1 Q7"
+    assert parsed_bom_jesus["complemento"] == "Casa de esquina"
+
+
+def test_import_order_falls_back_to_existing_customer_address_when_tiktok_omits_street_and_bairro():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    models.TiktokConfiguracao.__table__.create(bind=engine)
+    models.Cadastro.__table__.create(bind=engine)
+    models.Produto.__table__.create(bind=engine)
+    models.Pedido.__table__.create(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        db.add(models.TiktokConfiguracao(
+            id_empresa=1,
+            app_key="k",
+            app_secret="s",
+            access_token="tok",
+            access_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            shop_cipher="cipher_1",
+            vendedor_padrao_id=5,
+            situacao_pedido_inicial="orcamento",
+        ))
+        existing_cust = models.Cadastro(
+            id_empresa=1,
+            id_sequencial=55,
+            cpf_cnpj="52998224725",
+            nome_razao="MARIA PI",
+            tipo_cadastro=models.CadastroTipoCadastroEnum.cliente,
+            tipo_pessoa=models.CadastroTipoPessoaEnum.fisica,
+            cep="64900000",
+            estado="PI",
+            cidade="Bom Jesus",
+            bairro="Cidade Jardim",
+            logradouro="Rua das Samambaias",
+            numero="1 Q7",
+            complemento="Casa de esquina",
+            situacao=True,
+        )
+        db.add(existing_cust)
+        db.add(models.Produto(
+            id_empresa=1,
+            id_sequencial=77,
+            sku="SKU-TT-ADDR",
+            descricao="Produto Teste",
+            unidade=models.ProdutoUnidadeEnum.un,
+            tipo_produto=models.ProdutoTipoEnum.mercadoria_revenda,
+            origem=models.ProdutoOrigemEnum.nacional,
+            preco=100.0,
+            custo=0.0,
+            situacao=True,
+        ))
+        db.commit()
+
+        svc = TiktokService(db, id_empresa=1)
+        order_same_cep = {
+            "id": "TT-ADDR-1",
+            "status": "AWAITING_SHIPMENT",
+            "cpf": "52998224725",
+            "cpf_name": "Maria PI",
+            "line_items": [{"seller_sku": "SKU-TT-ADDR", "product_name": "Produto Teste", "sale_price": "100.00"}],
+            "payment": {"total_amount": "100.00", "shipping_fee": "0.00"},
+            "recipient_address": {
+                "name": "Maria PI",
+                "postal_code": "64900-000",
+                "address_line1": "****",
+                "address_line2": "****",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "Piauí"},
+                    {"address_level_name": "CITY", "address_name": "Bom Jesus"},
+                ],
+            },
+        }
+        detail_resp = MagicMock(status_code=200)
+        detail_resp.json.return_value = {"code": 0, "data": {"orders": [order_same_cep]}}
+        viacep_unico = MagicMock(status_code=200)
+        viacep_unico.json.return_value = {"cep": "64900-000", "logradouro": "", "bairro": "", "localidade": "Bom Jesus", "uf": "PI"}
+
+        with patch("app.core.service.tiktok_service.requests.request", return_value=detail_resp), \
+             patch("app.core.service.tiktok_service.requests.get", return_value=viacep_unico):
+            pedido, _ = svc.import_order("TT-ADDR-1")
+
+        assert pedido.endereco_cep == "64900000"
+        assert pedido.endereco_estado == "PI"
+        assert pedido.endereco_cidade == "Bom Jesus"
+        assert pedido.endereco_bairro == "Cidade Jardim"
+        assert pedido.endereco_logradouro == "Rua das Samambaias"
+        assert pedido.endereco_numero == "1 Q7"
+        assert pedido.endereco_complemento == "Casa de esquina"
+
+        # Negative guard: different CEP must NOT inherit old street/bairro from customer
+        order_diff_cep = {
+            "id": "TT-ADDR-2",
+            "status": "AWAITING_SHIPMENT",
+            "cpf": "52998224725",
+            "cpf_name": "Maria PI",
+            "line_items": [{"seller_sku": "SKU-TT-ADDR", "product_name": "Produto Teste", "sale_price": "100.00"}],
+            "payment": {"total_amount": "100.00", "shipping_fee": "0.00"},
+            "recipient_address": {
+                "name": "Maria PI",
+                "postal_code": "29360-000",
+                "address_line1": "****",
+                "address_line2": "****",
+                "district_info": [
+                    {"address_level_name": "STATE", "address_name": "Espírito Santo"},
+                    {"address_level_name": "CITY", "address_name": "Castelo"},
+                ],
+            },
+        }
+        detail_resp2 = MagicMock(status_code=200)
+        detail_resp2.json.return_value = {"code": 0, "data": {"orders": [order_diff_cep]}}
+        viacep_castelo = MagicMock(status_code=200)
+        viacep_castelo.json.return_value = {"cep": "29360-000", "logradouro": "", "bairro": "", "localidade": "Castelo", "uf": "ES"}
+        with patch("app.core.service.tiktok_service.requests.request", return_value=detail_resp2), \
+             patch("app.core.service.tiktok_service.requests.get", return_value=viacep_castelo):
+            pedido2, _ = svc.import_order("TT-ADDR-2")
+
+        assert pedido2.endereco_cep == "29360000"
+        assert pedido2.endereco_logradouro is None
+        assert pedido2.endereco_bairro is None
+    finally:
+        db.close()
+
+

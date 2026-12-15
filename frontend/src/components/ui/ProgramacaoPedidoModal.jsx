@@ -5,6 +5,11 @@ import { Transition, Dialog } from '@headlessui/react';
 import { X, Loader2, ChevronDown, ChevronUp, Box } from 'lucide-react';
 import api from '../../api/axiosConfig'; // Ajuste o caminho se necessário
 import { toast } from 'react-toastify';
+import {
+  getPedidoItemProductId,
+  getValidItemDescription,
+  sanitizeProgramacaoItensForSave,
+} from '../../utils/pedidoItens';
 
 const ProgramacaoPedidoModal = ({
   isOpen,
@@ -23,6 +28,7 @@ const ProgramacaoPedidoModal = ({
   // Efeito para popular o formulário quando o pedido é carregado
   useEffect(() => {
     if (pedido && pedido.itens) {
+      let active = true;
       const loadDetails = async () => {
         setIsLoadingItems(true);
         // Formata a data para o input (YYYY-MM-DD)
@@ -33,7 +39,7 @@ const ProgramacaoPedidoModal = ({
         setOrdemFinalizacao(pedido.ordem_finalizacao || '1.0');
 
         // Busca detalhes dos produtos e verifica estoque
-        const enrichedItens = await Promise.all(pedido.itens.map(async (item) => {
+        const enrichedItens = await Promise.all(pedido.itens.map(async (item, index) => {
           const qtdTotal = Number(item.quantidade) || 0;
           let aRetirar = item.numero_a_retirar !== undefined ? Number(item.numero_a_retirar) : 0;
           let aProduzir = item.numero_a_produzir !== undefined ? Number(item.numero_a_produzir) : 0;
@@ -43,20 +49,32 @@ const ProgramacaoPedidoModal = ({
             aProduzir = qtdTotal;
           }
 
-          let descricao = item.descricao || 'Carregando...';
+          const productId = getPedidoItemProductId(item);
+          const storedValidDesc = getValidItemDescription(item.descricao) || getValidItemDescription(item.nome);
+          let descricao = storedValidDesc || (productId ? `Produto #${productId}` : `Item ${index + 1}`);
           let temEstoque = false;
           let estoqueOpcoes = [];
           let retiradasIniciais = {}; // Mapa: { id_estoque: quantidade }
 
-          if (item.id_produto) {
+          if (productId) {
+            // 1. Busca descrição atualizada do produto (isolada da consulta de estoque)
             try {
-              // 1. Busca descrição do produto
-              const prodRes = await api.get(`/generic/produtos/${item.id_produto}`);
-              descricao = prodRes.data.descricao;
+              const prodRes = await api.get(`/generic/produtos/${productId}`);
+              const fetchedDesc = getValidItemDescription(prodRes.data?.descricao);
+              if (fetchedDesc) {
+                descricao = fetchedDesc;
+              }
+            } catch (err) {
+              console.error(`Erro ao carregar detalhes do produto ${productId}:`, err);
+              if (!storedValidDesc) {
+                toast.error(`Erro ao carregar detalhes do produto: ${productId}`);
+              }
+            }
 
-              // 2. Busca TODOS os lotes disponíveis deste produto
+            // 2. Busca TODOS os lotes disponíveis deste produto (falha aqui nunca deve corromper a descrição)
+            try {
               const stockRes = await api.get(`/generic/estoque`, { 
-                params: { id_produto: item.id_produto, situacao: 'disponivel', limit: 100 } 
+                params: { id_produto: productId, situacao: 'disponivel', limit: 100 } 
               });
               
               if (stockRes.data.total_count > 0) {
@@ -64,8 +82,7 @@ const ProgramacaoPedidoModal = ({
                 estoqueOpcoes = stockRes.data.items;
               }
             } catch (err) {
-              toast.error(`Erro ao carregar detalhes do produto: ${item.id_produto}`);
-              descricao = "Erro ao carregar produto";
+              console.error(`Erro ao carregar lotes de estoque do produto ${productId}:`, err);
             }
           }
 
@@ -82,12 +99,16 @@ const ProgramacaoPedidoModal = ({
           };
         }));
 
+        if (!active) return;
         setItensState(enrichedItens);
         setIsLoadingItems(false);
         setExpandedItems({});
       };
 
       loadDetails();
+      return () => {
+        active = false;
+      };
 
     } else {
       // Reseta o formulário se o pedido for nulo
@@ -206,7 +227,7 @@ const ProgramacaoPedidoModal = ({
             // Encontra o objeto de estoque original para pegar detalhes se necessário
             const estoqueOrigem = item.estoqueOpcoes.find(e => String(e.id) === String(estoqueId));
             retiradasDetalhadas.push({
-              id_produto: item.id_produto,
+              id_produto: getPedidoItemProductId(item),
               quantidade: qtd,
               id_estoque_origem: Number(estoqueId),
               lote: estoqueOrigem?.lote,
@@ -217,12 +238,12 @@ const ProgramacaoPedidoModal = ({
       }
     });
 
-    // Monta o payload para a API
+    // Monta o payload para a API sem persistir metadados transitórios de UI ou descrições de erro
     const payload = {
       situacao: "Produção", // O novo status
       data_finalizacao: dataFinalizacao,
       ordem_finalizacao: ordemFinalizacao,
-      itens: itensState, // O JSON de itens atualizado
+      itens: sanitizeProgramacaoItensForSave(itensState), // O JSON de itens atualizado e limpo
       retiradas_detalhadas: retiradasDetalhadas // Novo campo para o backend processar reservas
     };
 

@@ -2210,16 +2210,19 @@ class NFeService:
                     "intelipost": None,
                     "email": None,
                     "tiktok": None,
+                    "shopee": None,
                     "xml": pedido.xml_autorizado,
                     "pdf": pedido.pdf_danfe
                 }
 
             # --- EXECUTA INTEGRAÇÕES ---
             self._last_tiktok_res = None
+            self._last_shopee_res = None
             meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
                 pedido, pedido.xml_autorizado, pedido.pdf_danfe
             )
             tiktok_res = getattr(self, "_last_tiktok_res", None)
+            shopee_res = getattr(self, "_last_shopee_res", None)
 
             # Move para expedição apenas se as integrações críticas (ML, Intelipost e TikTok) passaram
             # Se meli_res for None (não é ML) ou meli_res["success"] for True
@@ -2232,6 +2235,7 @@ class NFeService:
             if meli_ok and intelipost_ok and tiktok_ok:
                 pedido.situacao = PedidoSituacaoEnum.expedicao
             self.db.commit()
+            self._sincronizar_status_shopee_pos_faturamento(pedido)
             
             return {
                 "success": True,
@@ -2240,6 +2244,7 @@ class NFeService:
                 "intelipost": intelipost_res,
                 "email": email_res,
                 "tiktok": tiktok_res,
+                "shopee": shopee_res,
                 "xml": pedido.xml_autorizado,
                 "pdf": pedido.pdf_danfe
             }
@@ -2280,6 +2285,15 @@ class NFeService:
             is_ex_dest = (uf_cliente == 'EX')
             ex_dest_data = None
 
+            # Em homologação, a Razão Social do destinatário deve ser fixa (Regra SEFAZ);
+            # em produção, limita em 60 caracteres no XML (xNome) para evitar rejeição na SEFAZ.
+            razao_social_cli = (
+                'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
+                if ambiente_homologacao
+                else cli_db.nome_razao
+            )
+            razao_social_clean = self._limpar_texto(razao_social_cli, max_len=60)
+
             if is_ex_dest:
                 ind_ie = 9
                 ie_clean = None
@@ -2296,11 +2310,6 @@ class NFeService:
                     except Exception:
                         pais_nome_clean = ''
 
-                razao_social_cli = cli_db.nome_razao
-                if ambiente_homologacao:
-                    razao_social_cli = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
-
-                razao_social_clean = self._limpar_texto(razao_social_cli)
                 logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
                 numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero or 'S/N')
                 complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
@@ -2382,13 +2391,7 @@ class NFeService:
                 else:
                     ie_clean = None
 
-                # Em homologação, a Razão Social do destinatário deve ser fixa (Regra SEFAZ)
-                razao_social_cli = cli_db.nome_razao
-                if ambiente_homologacao:
-                    razao_social_cli = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
-
                 # --- PRÉ-VALIDAÇÃO E SANITIZAÇÃO DO CLIENTE (DESTINATÁRIO) ---
-                razao_social_clean = self._limpar_texto(razao_social_cli)
                 logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
                 numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero)
                 complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
@@ -4165,14 +4168,16 @@ class NFeService:
                     
                     # --- EXECUTA INTEGRAÇÕES ---
                     if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
-                        meli_res, intelipost_res, email_res, tiktok_res = None, None, None, None
+                        meli_res, intelipost_res, email_res, tiktok_res, shopee_res = None, None, None, None, None
                         situation_changed = False
                     else:
                         self._last_tiktok_res = None
+                        self._last_shopee_res = None
                         meli_res, intelipost_res, email_res = self._executar_integracoes_faturamento(
                             pedido, xml_str, pdf_b64
                         )
                         tiktok_res = getattr(self, "_last_tiktok_res", None)
+                        shopee_res = getattr(self, "_last_shopee_res", None)
 
                         # Verifica se todas as integrações ativas passaram
                         tiktok_ok = (tiktok_res is None or tiktok_res.get("success"))
@@ -4187,6 +4192,8 @@ class NFeService:
                             situation_changed = True
                         
                     self.db.commit()
+                    if tipo_op_enum != RegraTipoOperacaoEnum.importacao:
+                        self._sincronizar_status_shopee_pos_faturamento(pedido)
 
                     return {
                         "success": True,
@@ -4196,6 +4203,7 @@ class NFeService:
                         "intelipost": intelipost_res,
                         "email": email_res,
                         "tiktok": tiktok_res,
+                        "shopee": shopee_res,
                         "xml": xml_str,
                         "pdf": pdf_b64
                     }
@@ -5111,6 +5119,53 @@ class NFeService:
             if t_pag_node is not None and v_pag_node is not None and (t_pag_node.text or '').strip() != '90':
                 v_pag_node.text = f"{v_nf:.2f}"
 
+    def _extract_shopee_order_sn(self, pedido: models.Pedido) -> Optional[str]:
+        """Extrai o identificador shopee_order_sn do campo dedicado ou da observação do pedido."""
+        shopee_sn = getattr(pedido, 'shopee_order_sn', None)
+        if not shopee_sn and getattr(pedido, 'observacao', None):
+            match_shopee = re.search(r"Pedido Shopee\s*([A-Za-z0-9]+)", pedido.observacao or "")
+            if match_shopee:
+                shopee_sn = match_shopee.group(1)
+        return shopee_sn
+
+    def _sincronizar_status_shopee_pos_faturamento(self, pedido: models.Pedido) -> None:
+        """Dispara sincronização de status na Shopee após o pedido avançar para Expedição."""
+        shopee_sn = self._extract_shopee_order_sn(pedido)
+        is_shopee_pedido = bool(shopee_sn) or (
+            bool(getattr(pedido, "origem_venda", None))
+            and str(pedido.origem_venda).lower() == "shopee"
+        )
+        if pedido.situacao == PedidoSituacaoEnum.expedicao and is_shopee_pedido:
+            try:
+                from app.core.service.shopee_service import ShopeeService
+                res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+                if not isinstance(res_sync, dict):
+                    res_sync = {}
+                if not res_sync.get("success") and res_sync.get("status") not in ("skipped", "info"):
+                    log_error(
+                        "NFE",
+                        "faturamento",
+                        "_sincronizar_status_shopee_pos_faturamento",
+                        NfeErrorCode.TRANSMISSAO_SHOPEE_FAILED,
+                        f"Falha ao sincronizar status Shopee após faturamento do pedido #{pedido.id}: {res_sync.get('message')}",
+                        context={
+                            "pedido_id": pedido.id,
+                            "id_empresa": self.id_empresa,
+                            "shopee_order_sn": shopee_sn,
+                            "status": res_sync.get("status"),
+                        },
+                    )
+            except Exception as e:
+                log_error(
+                    "NFE",
+                    "nfe_service",
+                    "emitir_nfe",
+                    NfeErrorCode.TRANSMISSAO_SHOPEE_FAILED,
+                    f"Erro ao sincronizar status Shopee após faturamento do pedido #{pedido.id}: {e}",
+                    exc=e,
+                    context={"pedido_id": pedido.id, "id_empresa": self.id_empresa, "shopee_order_sn": shopee_sn},
+                )
+
     def _executar_integracoes_faturamento(self, pedido: models.Pedido, xml_str: str, pdf_b64: str) -> Tuple[dict, dict, dict]:
         """
         Executa as integrações de faturamento (Mercado Livre, Shopee, TikTok Shop, Intelipost e E-mail).
@@ -5119,6 +5174,7 @@ class NFeService:
         intelipost_res = None
         email_res = None
         self._last_tiktok_res = None
+        self._last_shopee_res = None
         tiktok_res = None
 
         # 1. Integração Mercado Livre
@@ -5179,26 +5235,63 @@ class NFeService:
                     meli_res = {"success": False, "message": f"Erro ao enviar para ML: {str(e)}"}
 
         # 2. Integração Shopee (Transmissão de XML NFe)
-        shopee_sn = getattr(pedido, 'shopee_order_sn', None)
-        if not shopee_sn and pedido.observacao:
-            match_shopee = re.search(r"Pedido Shopee\s*([A-Za-z0-9]+)", pedido.observacao or "")
-            if match_shopee:
-                shopee_sn = match_shopee.group(1)
+        shopee_sn = self._extract_shopee_order_sn(pedido)
 
         if shopee_sn or (pedido.origem_venda and pedido.origem_venda.lower() == "shopee"):
             if shopee_sn:
                 try:
                     from app.core.service.shopee_service import ShopeeService
                     shopee_service = ShopeeService(self.db, self.id_empresa)
-                    shopee_service.upload_xml(
+                    res_xml = shopee_service.upload_xml(
                         order_sn=shopee_sn,
                         xml_content=xml_str,
                         chave_acesso=pedido.chave_acesso,
                         numero_nf=pedido.numero_nf
                     )
+                    if isinstance(res_xml, dict):
+                        is_ok = res_xml.get("status") == "success"
+                        self._last_shopee_res = {**res_xml, "success": is_ok}
+                    else:
+                        is_ok = False
+                        self._last_shopee_res = {
+                            "success": False,
+                            "status": "error",
+                            "message": "Resposta inválida ao transmitir XML para a Shopee.",
+                        }
+                    if not is_ok:
+                        log_error(
+                            "NFE",
+                            "nfe_service",
+                            "_executar_integracoes_faturamento",
+                            NfeErrorCode.TRANSMISSAO_SHOPEE_FAILED,
+                            f"Falha ao transmitir XML para a Shopee no pedido #{pedido.id}: {self._last_shopee_res.get('message')}",
+                            context={"pedido_id": pedido.id, "id_empresa": self.id_empresa, "shopee_order_sn": shopee_sn},
+                        )
                 except Exception as e:
-                    import logging as _logging
-                    _logging.getLogger(__name__).error(f"Erro ao transmitir XML para a Shopee no pedido #{pedido.id}: {e}")
+                    self._last_shopee_res = {"success": False, "status": "error", "message": str(e)}
+                    log_error(
+                        "NFE",
+                        "nfe_service",
+                        "_executar_integracoes_faturamento",
+                        NfeErrorCode.TRANSMISSAO_SHOPEE_FAILED,
+                        f"Erro ao transmitir XML para a Shopee no pedido #{pedido.id}: {e}",
+                        exc=e,
+                        context={"pedido_id": pedido.id, "id_empresa": self.id_empresa, "shopee_order_sn": shopee_sn},
+                    )
+            else:
+                self._last_shopee_res = {
+                    "success": False,
+                    "status": "error",
+                    "message": "ID do pedido Shopee não encontrado para envio do XML.",
+                }
+                log_error(
+                    "NFE",
+                    "nfe_service",
+                    "_executar_integracoes_faturamento",
+                    NfeErrorCode.TRANSMISSAO_SHOPEE_FAILED,
+                    f"ID do pedido Shopee não encontrado para envio do XML no pedido #{pedido.id}.",
+                    context={"pedido_id": pedido.id, "id_empresa": self.id_empresa},
+                )
 
         # 2.5. Integração TikTok Shop (Transmissão de XML NFe)
         tiktok_oid = getattr(pedido, "tiktok_order_id", None)

@@ -1,6 +1,6 @@
 
 from app.core.security_guard import verify_model_access, is_safe_external_url, safe_download_image, sanitize_record_dict
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Response
 from fastapi.responses import StreamingResponse # Importar StreamingResponse
 import io # Importar io
 import urllib.request # Importar urllib.request
@@ -1047,6 +1047,17 @@ def processar_inventario(
 
     return {"success": True, "registros_criados": len(criados)}
 
+def _verify_list_access(model_name: str, situacao: Optional[str], current_user: models.Usuario) -> None:
+    """Permite consulta de lotes disponíveis na programação de pedidos para quem pode programar/editar pedidos."""
+    try:
+        verify_model_access(model_name, "read", current_user)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_403_FORBIDDEN and model_name == "estoque" and situacao == "disponivel":
+            verify_model_access("pedidos", "update", current_user)
+            return
+        raise
+
+
 # --- Endpoint de Listagem (GET) ---
 @router.get("/generic/{model_name}", response_model=Any)
 def list_items(
@@ -1067,7 +1078,7 @@ def list_items(
     Lista itens paginados de um modelo para o business do usuário,
     com filtro de busca opcional.
     """
-    verify_model_access(model_name, "read", current_user)
+    _verify_list_access(model_name, situacao, current_user)
     registry = get_registry_entry(model_name)
     if not registry:
         raise HTTPException(status_code=404, detail="Model not found")
@@ -3021,6 +3032,16 @@ def create_item(
 
     return registry["schema"].from_orm(item)
 
+def _is_meli_sync_benign_skip(sync_ok: Any, sync_info: Optional[Dict[str, Any]]) -> bool:
+    """Retorna True quando update_meli_order_status retornou False por motivo benigno (sem falha real na API ML)."""
+    if sync_ok is not False or not sync_info or sync_info.get("error"):
+        return False
+    return bool(
+        sync_info.get("skipped_reason") in ("no_target_status", "missing_ml_ids")
+        or sync_info.get("skipped_mode")
+    )
+
+
 def _is_ml_pedido(pedido) -> bool:
     """Identifica se um pedido pertence ao Mercado Livre pelos campos dedicados ou observacao/origem."""
     return bool(
@@ -3059,6 +3080,45 @@ def _exec_async_generic(coro, context_info=None):
             context=ctx
         )
         return None
+
+
+def _set_sync_warning_header(response: Optional[Response], header_name: str, message: Any) -> None:
+    """Define header de aviso de sincronização sanitizado para HTTP e preserva Access-Control-Expose-Headers."""
+    if response is None:
+        return
+    safe_warn = (
+        str(message)
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .encode("latin-1", "replace")
+        .decode("latin-1")[:500]
+    )
+    response.headers[header_name] = safe_warn
+    existing_expose = response.headers.get("Access-Control-Expose-Headers", "")
+    expose_headers = [h.strip() for h in existing_expose.split(",") if h.strip()]
+    if header_name not in expose_headers:
+        expose_headers.append(header_name)
+    response.headers["Access-Control-Expose-Headers"] = ", ".join(expose_headers)
+
+
+def _restore_shopee_snapshot(
+    db: Session,
+    item: Any,
+    old_status: Optional[str],
+    old_dates: Dict[str, Any],
+) -> None:
+    """Restaura status Shopee e datas anteriores em caso de falha na sincronização automática."""
+    dirty = False
+    if hasattr(item, "shopee_order_status") and item.shopee_order_status != old_status:
+        item.shopee_order_status = old_status
+        dirty = True
+    for df, old_dv in old_dates.items():
+        if hasattr(item, df) and getattr(item, df, None) != old_dv:
+            setattr(item, df, old_dv)
+            dirty = True
+    if dirty:
+        db.add(item)
+        db.commit()
 
 
 def _handle_manual_meli_status_update(
@@ -3151,7 +3211,13 @@ def batch_update_items(
     meli_rule_cols = set()
     meli_campo_rastreio = None
     old_meli_tracking_by_id = {}
+    shopee_rule_cols = set()
+    shopee_campo_rastreio = None
+    old_shopee_status_by_id = {}
+    old_shopee_tracking_by_id = {}
     if model_name == "pedidos":
+        for it in items:
+            old_shopee_status_by_id[getattr(it, "id", None)] = getattr(it, "shopee_order_status", None)
         try:
             meli_cfg = db.query(models.MeliConfiguracao).filter(
                 models.MeliConfiguracao.id_empresa == current_user.id_empresa
@@ -3175,12 +3241,35 @@ def batch_update_items(
                 exc=cfg_err,
                 context={"empresa_id": current_user.id_empresa},
             )
+        try:
+            shopee_cfg = db.query(models.ShopeeConfiguracao).filter(
+                models.ShopeeConfiguracao.id_empresa == current_user.id_empresa
+            ).first()
+            if shopee_cfg:
+                if shopee_cfg.campo_link_rastreio:
+                    shopee_campo_rastreio = shopee_cfg.campo_link_rastreio
+                    for it in items:
+                        old_shopee_tracking_by_id[getattr(it, "id", None)] = getattr(it, shopee_campo_rastreio, None)
+                if shopee_cfg.regras_atualizacao_status and isinstance(shopee_cfg.regras_atualizacao_status, list):
+                    for r in shopee_cfg.regras_atualizacao_status:
+                        if isinstance(r, dict) and r.get("coluna_pedido"):
+                            shopee_rule_cols.add(r.get("coluna_pedido"))
+        except Exception as cfg_err:
+            log_error(
+                "GENERIC",
+                "pedidos",
+                "shopee_batch_config",
+                ShopeeErrorCode.ORDER_SYNC_FAILED,
+                f"Erro ao carregar configuração Shopee no batch-update: {cfg_err}",
+                exc=cfg_err,
+                context={"empresa_id": current_user.id_empresa},
+            )
         
     for item in items:
         for key, value in item_data.items():
             if hasattr(item, key):
                 val_to_set = value
-                if key == "data_despacho" and isinstance(value, str):
+                if key in ("data_despacho", "data_entrega", "data_finalizacao") and isinstance(value, str):
                     try:
                         val_to_set = datetime.strptime(value, "%Y-%m-%d").date()
                     except ValueError:
@@ -3224,7 +3313,12 @@ def batch_update_items(
         meli_rules_in_payload = any(col in item_data for col in meli_rule_cols)
         should_sync_ml_status = ("situacao" in item_data or "status_intelipost" in item_data or meli_rules_in_payload)
         should_sync_ml_tracking = bool(meli_campo_rastreio and meli_campo_rastreio in item_data)
-        if should_sync_ml_status or should_sync_ml_tracking or "situacao" in item_data or "status_intelipost" in item_data:
+        shopee_rules_in_payload = any(col in item_data for col in shopee_rule_cols)
+        should_sync_shopee_status = ("situacao" in item_data or "status_intelipost" in item_data or shopee_rules_in_payload)
+        should_sync_shopee_tracking = bool(shopee_campo_rastreio and shopee_campo_rastreio in item_data)
+        meli_sync_warnings = []
+        shopee_sync_warnings = []
+        if should_sync_ml_status or should_sync_ml_tracking or should_sync_shopee_status or should_sync_shopee_tracking:
             meli_svc = None
             shopee_svc = None
             for item in items:
@@ -3235,7 +3329,28 @@ def batch_update_items(
                             from app.core.service.meli_service import MeliService
                             meli_svc = MeliService(db, current_user.id_empresa)
                         if should_sync_ml_status:
-                            _exec_async_generic(meli_svc.update_meli_order_status(item), {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)})
+                            meli_svc.last_sync_info = {}
+                            sync_ok = _exec_async_generic(
+                                meli_svc.update_meli_order_status(item),
+                                {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)},
+                            )
+                            sync_info = getattr(meli_svc, "last_sync_info", {}) or {}
+                            if (sync_ok is False or sync_ok is None) and not _is_meli_sync_benign_skip(sync_ok, sync_info):
+                                err_detail = sync_info.get("error") or sync_info.get("message") or "Falha ao sincronizar status com o Mercado Livre."
+                                ped_ref = getattr(item, "id_sequencial", None) or getattr(item, "id", None)
+                                log_error(
+                                    "GENERIC",
+                                    "pedidos",
+                                    "meli_batch_status_sync",
+                                    MeliErrorCode.ORDER_SYNC_FAILED,
+                                    f"Falha ao sincronizar status ML em lote para pedido #{ped_ref}: {err_detail}",
+                                    context={
+                                        "empresa_id": current_user.id_empresa,
+                                        "record_id": getattr(item, "id", None),
+                                        "last_sync_info": sync_info,
+                                    },
+                                )
+                                meli_sync_warnings.append(f"Pedido #{ped_ref}: {err_detail}")
                         if should_sync_ml_tracking and not getattr(item, 'rastreio_enviado', False):
                             new_track_val = getattr(item, meli_campo_rastreio, None)
                             old_track_val = old_meli_tracking_by_id.get(getattr(item, "id", None))
@@ -3245,6 +3360,7 @@ def batch_update_items(
                                     {"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)},
                                 )
                     except Exception as e:
+                        ped_ref = getattr(item, "id_sequencial", None) or getattr(item, "id", None)
                         log_error(
                             "GENERIC",
                             "pedidos",
@@ -3254,19 +3370,74 @@ def batch_update_items(
                             exc=e,
                             context={"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)}
                         )
+                        meli_sync_warnings.append(f"Pedido #{ped_ref}: {e}")
 
                 is_shopee_order = bool(
                     getattr(item, 'shopee_order_sn', None) or 
                     "shopee" in (item.origem_venda or "").lower() or
                     "pedido shopee" in (item.observacao or "").lower()
                 )
-                if is_shopee_order:
+                if is_shopee_order and (should_sync_shopee_status or should_sync_shopee_tracking):
+                    old_sp_st = old_shopee_status_by_id.get(getattr(item, "id", None))
+                    old_sp_dates = {
+                        f: getattr(item, f, None)
+                        for f in ("data_despacho", "data_entrega", "data_finalizacao")
+                    }
                     try:
                         if not shopee_svc:
                             from app.core.service.shopee_service import ShopeeService
                             shopee_svc = ShopeeService(db, current_user.id_empresa)
-                        shopee_svc.update_shopee_order_status(item, is_manual=False)
+                        if should_sync_shopee_status:
+                            res_sp = shopee_svc.update_shopee_order_status(item, is_manual=False) or {}
+                            if not res_sp.get("success") and res_sp.get("status") not in ("skipped", "info"):
+                                _restore_shopee_snapshot(db, item, old_sp_st, old_sp_dates)
+                                err_detail = res_sp.get("message") or "Falha ao sincronizar status com a Shopee."
+                                ped_ref = getattr(item, "id_sequencial", None) or getattr(item, "id", None)
+                                log_error(
+                                    "GENERIC",
+                                    "pedidos",
+                                    "shopee_batch_status_sync",
+                                    ShopeeErrorCode.ORDER_SYNC_FAILED,
+                                    f"Falha ao sincronizar status Shopee em lote para pedido #{ped_ref}: {err_detail}",
+                                    context={
+                                        "empresa_id": current_user.id_empresa,
+                                        "record_id": getattr(item, "id", None),
+                                        "shopee_sync_result": res_sp,
+                                    },
+                                )
+                                shopee_sync_warnings.append(f"Pedido #{ped_ref}: {err_detail}")
+                        if should_sync_shopee_tracking and not getattr(item, 'rastreio_enviado', False):
+                            new_track_val = getattr(item, shopee_campo_rastreio, None)
+                            old_track_val = old_shopee_tracking_by_id.get(getattr(item, "id", None))
+                            if (
+                                new_track_val is not None
+                                and str(new_track_val).strip() != ""
+                                and str(new_track_val).strip() != str(old_track_val or "").strip()
+                            ):
+                                track_res = shopee_svc.send_shopee_tracking_link(
+                                    item,
+                                    tracking_url=str(new_track_val).strip(),
+                                ) or {}
+                                if not track_res.get("success") and track_res.get("status") not in ("skipped", "info"):
+                                    track_err = track_res.get("message") or "Falha ao enviar link de rastreio à Shopee."
+                                    ped_ref = getattr(item, "id_sequencial", None) or getattr(item, "id", None)
+                                    log_error(
+                                        "GENERIC",
+                                        "pedidos",
+                                        "shopee_batch_tracking_sync",
+                                        ShopeeErrorCode.TRACKING_FAILED,
+                                        f"Falha ao enviar link de rastreio à Shopee em lote para pedido #{ped_ref}: {track_err}",
+                                        context={
+                                            "empresa_id": current_user.id_empresa,
+                                            "record_id": getattr(item, "id", None),
+                                            "shopee_tracking_result": track_res,
+                                        },
+                                    )
+                                    shopee_sync_warnings.append(f"Pedido #{ped_ref}: {track_err}")
                     except Exception as e:
+                        db.rollback()
+                        _restore_shopee_snapshot(db, item, old_sp_st, old_sp_dates)
+                        ped_ref = getattr(item, "id_sequencial", None) or getattr(item, "id", None)
                         log_error(
                             "GENERIC",
                             "pedidos",
@@ -3276,8 +3447,14 @@ def batch_update_items(
                             exc=e,
                             context={"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)}
                         )
+                        shopee_sync_warnings.append(f"Pedido #{ped_ref}: {e}")
 
-    return {"message": f"{len(items)} itens atualizados com sucesso."}
+    resp_payload: Dict[str, Any] = {"message": f"{len(items)} itens atualizados com sucesso."}
+    if model_name == "pedidos" and meli_sync_warnings:
+        resp_payload["meli_sync_warnings"] = meli_sync_warnings
+    if model_name == "pedidos" and shopee_sync_warnings:
+        resp_payload["shopee_sync_warnings"] = shopee_sync_warnings
+    return resp_payload
 
 # --- Endpoint de Detalhe (GET by ID) ---
 @router.get("/generic/{model_name}/{id}", response_model=Any)
@@ -3312,7 +3489,8 @@ def update_item(
     id: int,
     item_data: Dict[str, Any] = Body(...),
     db: Session = Depends(database.get_db),
-    current_user: models.Usuario = Depends(get_current_active_user)
+    current_user: models.Usuario = Depends(get_current_active_user),
+    response: Response = None,
 ):
     """Atualiza um item."""
     verify_model_access(model_name, "update", current_user)
@@ -3561,6 +3739,12 @@ def update_item(
             new_st_clean = str(new_shopee_st_payload or "").strip().upper()
             if old_st_clean != new_st_clean and new_st_clean != "":
                 manual_shopee_status_mudou = True
+                old_shopee_tracking_number = getattr(db_obj, "shopee_tracking_number", None)
+                old_shopee_shipping_carrier = getattr(db_obj, "shopee_shipping_carrier", None)
+                old_shopee_manual_dates = {
+                    f: getattr(db_obj, f, None)
+                    for f in ("data_despacho", "data_entrega", "data_finalizacao")
+                }
                 try:
                     from app.core.service.shopee_service import ShopeeService
                     shopee_svc = ShopeeService(db, current_user.id_empresa)
@@ -3569,23 +3753,53 @@ def update_item(
                         target_status=new_st_clean,
                         is_manual=True
                     )
-                    if not res_manual.get("success"):
-                        msg_err = res_manual.get("message") or "Erro ao sincronizar novo status com a Shopee."
+                    if not (isinstance(res_manual, dict) and res_manual.get("success")):
+                        db.rollback()
+                        msg_err = (res_manual or {}).get("message") or "Erro ao sincronizar novo status com a Shopee."
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Shopee: {msg_err}"
+                            detail=f"Erro ao alterar status na Shopee: {msg_err}"
                         )
+                    shopee_st_after = getattr(db_obj, "shopee_order_status", None)
+                    if (
+                        shopee_st_after
+                        and shopee_st_after != getattr(validated_data, "shopee_order_status", None)
+                        and hasattr(validated_data, "shopee_order_status")
+                    ):
+                        validated_data.shopee_order_status = shopee_st_after
+                    for shopee_field, old_val in (
+                        ("shopee_tracking_number", old_shopee_tracking_number),
+                        ("shopee_shipping_carrier", old_shopee_shipping_carrier),
+                    ):
+                        after_val = getattr(db_obj, shopee_field, None)
+                        if after_val is not None and (
+                            after_val != old_val
+                            or (shopee_field in item_data and getattr(validated_data, shopee_field, None) is None)
+                        ) and hasattr(validated_data, shopee_field):
+                            setattr(validated_data, shopee_field, after_val)
+                    for date_field, old_date_val in old_shopee_manual_dates.items():
+                        shopee_date_after = getattr(db_obj, date_field, None)
+                        if shopee_date_after is not None and (
+                            shopee_date_after != old_date_val
+                            or (date_field in item_data and getattr(validated_data, date_field, None) is None)
+                        ) and hasattr(validated_data, date_field):
+                            setattr(validated_data, date_field, shopee_date_after)
                 except HTTPException:
                     raise
                 except Exception as shopee_err:
+                    db.rollback()
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Falha de comunicação com a Shopee: {str(shopee_err)}"
+                        detail=f"Erro ao alterar status na Shopee: {str(shopee_err)}"
                     )
 
         # 🎯 LÓGICA ESPECÍFICA: Validação e Envio Manual de Status para o Mercado Livre
         new_meli_st_payload = item_data.get("meli_status_envio")
         if new_meli_st_payload is not None:
+            old_meli_dates = {
+                f: getattr(db_obj, f, None)
+                for f in ("data_entrega", "data_finalizacao", "data_despacho")
+            }
             manual_meli_status_mudou = _handle_manual_meli_status_update(
                 db=db,
                 id_empresa=current_user.id_empresa,
@@ -3593,6 +3807,26 @@ def update_item(
                 old_meli_status=old_meli_status_envio,
                 new_meli_status=new_meli_st_payload,
             )
+            if manual_meli_status_mudou:
+                ml_status_after = getattr(db_obj, "meli_status_envio", None)
+                if ml_status_after and ml_status_after != old_meli_status_envio and hasattr(validated_data, "meli_status_envio"):
+                    validated_data.meli_status_envio = ml_status_after
+
+                ml_situacao_after = getattr(db_obj, "situacao", None)
+                val_situacao = getattr(validated_data, "situacao", None)
+                if ml_situacao_after and ml_situacao_after != old_situacao and (
+                    val_situacao is None
+                    or val_situacao == old_situacao
+                ) and hasattr(validated_data, "situacao"):
+                    validated_data.situacao = ml_situacao_after
+
+                for date_field, old_date_val in old_meli_dates.items():
+                    ml_date_after = getattr(db_obj, date_field, None)
+                    if ml_date_after is not None and (
+                        ml_date_after != old_date_val
+                        or (date_field in item_data and getattr(validated_data, date_field, None) is None)
+                    ) and hasattr(validated_data, date_field):
+                        setattr(validated_data, date_field, ml_date_after)
 
     # 🎯 CORREÇÃO PARA HASH DE SENHA NA ATUALIZAÇÃO
     if model_name == "usuarios":
@@ -3732,7 +3966,27 @@ def update_item(
                 try:
                     from app.core.service.meli_service import MeliService
                     meli_svc = MeliService(db, current_user.id_empresa)
-                    _exec_async(meli_svc.update_meli_order_status(item))
+                    meli_svc.last_sync_info = {}
+                    sync_ok = _exec_async(meli_svc.update_meli_order_status(item))
+                    sync_info = getattr(meli_svc, "last_sync_info", {}) or {}
+                    if (sync_ok is False or sync_ok is None) and not _is_meli_sync_benign_skip(sync_ok, sync_info):
+                        err_detail = sync_info.get("error") or sync_info.get("message") or "Falha ao sincronizar status com o Mercado Livre."
+                        log_error(
+                            "GENERIC",
+                            "pedidos",
+                            "meli_status_sync",
+                            MeliErrorCode.ORDER_SYNC_FAILED,
+                            f"Falha ao sincronizar status com Mercado Livre para pedido #{item.id}: {err_detail}",
+                            context={
+                                "empresa_id": current_user.id_empresa,
+                                "record_id": getattr(item, "id", None),
+                                "last_sync_info": sync_info,
+                            },
+                        )
+                        if response is not None:
+                            safe_warn = str(err_detail).replace("\r", " ").replace("\n", " ").encode("latin-1", "replace").decode("latin-1")[:500]
+                            response.headers["X-Meli-Sync-Warning"] = safe_warn
+                            response.headers["Access-Control-Expose-Headers"] = "X-Meli-Sync-Warning"
                 except Exception as e:
                     log_error(
                         "GENERIC",
@@ -3743,6 +3997,10 @@ def update_item(
                         exc=e,
                         context={"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)}
                     )
+                    if response is not None:
+                        safe_warn = str(e).replace("\r", " ").replace("\n", " ").encode("latin-1", "replace").decode("latin-1")[:500]
+                        response.headers["X-Meli-Sync-Warning"] = safe_warn
+                        response.headers["Access-Control-Expose-Headers"] = "X-Meli-Sync-Warning"
 
             # 🎯 LÓGICA ESPECÍFICA: Sincronização de Status com Magento
             if "ID Magento:" in (item.observacao or "") and (old_situacao != item.situacao):
@@ -3775,17 +4033,33 @@ def update_item(
                 "pedido shopee" in (item.observacao or "").lower()
             )
             if not manual_shopee_status_mudou and is_shopee_order and status_shopee_mudou:
+                old_shopee_dates = {
+                    f: getattr(item, f, None)
+                    for f in ("data_despacho", "data_entrega", "data_finalizacao")
+                }
                 try:
                     from app.core.service.shopee_service import ShopeeService
                     shopee_svc = ShopeeService(db, current_user.id_empresa)
-                    res_auto = shopee_svc.update_shopee_order_status(item, is_manual=False)
-                    if not res_auto.get("success"):
-                        # Se deu erro no gatilho automático, não altera o status e restaura o anterior
-                        if hasattr(item, 'shopee_order_status') and old_shopee_order_status != item.shopee_order_status:
-                            item.shopee_order_status = old_shopee_order_status
-                            db.add(item)
-                            db.commit()
+                    res_auto = shopee_svc.update_shopee_order_status(item, is_manual=False) or {}
+                    if not res_auto.get("success") and res_auto.get("status") not in ("skipped", "info"):
+                        _restore_shopee_snapshot(db, item, old_shopee_order_status, old_shopee_dates)
+                        err_detail = res_auto.get("message") or "Falha ao sincronizar status com a Shopee."
+                        log_error(
+                            "GENERIC",
+                            "pedidos",
+                            "shopee_status_sync",
+                            ShopeeErrorCode.ORDER_SYNC_FAILED,
+                            f"Falha ao sincronizar status com Shopee para pedido #{item.id}: {err_detail}",
+                            context={
+                                "empresa_id": current_user.id_empresa,
+                                "record_id": getattr(item, "id", None),
+                                "shopee_sync_result": res_auto,
+                            },
+                        )
+                        _set_sync_warning_header(response, "X-Shopee-Sync-Warning", err_detail)
                 except Exception as e:
+                    db.rollback()
+                    _restore_shopee_snapshot(db, item, old_shopee_order_status, old_shopee_dates)
                     log_error(
                         "GENERIC",
                         "pedidos",
@@ -3795,6 +4069,7 @@ def update_item(
                         exc=e,
                         context={"empresa_id": current_user.id_empresa, "record_id": getattr(item, "id", None)}
                     )
+                    _set_sync_warning_header(response, "X-Shopee-Sync-Warning", e)
 
             # 🎯 LÓGICA ESPECÍFICA: Envio de Link/Código de Rastreio para Mercado Livre
             if is_ml_order and meli_campo_rastreio:
@@ -3832,7 +4107,24 @@ def update_item(
                     try:
                         from app.core.service.shopee_service import ShopeeService
                         shopee_svc = ShopeeService(db, current_user.id_empresa)
-                        shopee_svc.send_shopee_tracking_link(item, tracking_url=str(new_shopee_tracking_val).strip())
+                        track_res = shopee_svc.send_shopee_tracking_link(
+                            item,
+                            tracking_url=str(new_shopee_tracking_val).strip(),
+                        ) or {}
+                        if not track_res.get("success") and track_res.get("status") not in ("skipped", "info"):
+                            track_err = track_res.get("message") or "Falha ao enviar link de rastreio à Shopee."
+                            log_error(
+                                "GENERIC",
+                                "pedidos",
+                                "shopee_tracking_sync",
+                                ShopeeErrorCode.TRACKING_FAILED,
+                                f"Falha ao enviar link de rastreio à Shopee para pedido #{item.id}: {track_err}",
+                                context={
+                                    "empresa_id": current_user.id_empresa,
+                                    "record_id": getattr(item, "id", None),
+                                    "shopee_tracking_result": track_res,
+                                },
+                            )
                     except Exception as e:
                         log_error(
                             "GENERIC",

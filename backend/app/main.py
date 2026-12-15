@@ -17,6 +17,8 @@ from app.api.v1.endpoints import nfe, dfe # Importa os endpoints
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.service.backup_service import start_backup_scheduler
 from app.core.service.log_service import start_log_scheduler
+from app.api.v1.endpoints.intelipost import start_intelipost_sync_scheduler
+from app.api.v1.endpoints.shopee import start_shopee_sync_scheduler
 from app.core.logger import init_logging, log_error, log_info
 from app.core.error_codes import SystemErrorCode, LogStatus
 
@@ -82,6 +84,8 @@ def on_startup():
     sync_database_schema(engine, Base)
     start_backup_scheduler()
     start_log_scheduler()
+    start_intelipost_sync_scheduler()
+    start_shopee_sync_scheduler()
 
 
 @app.get("/")

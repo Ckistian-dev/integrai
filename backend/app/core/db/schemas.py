@@ -819,6 +819,11 @@ class PedidoUpdate(BaseModel):
     endereco_complemento: Optional[str] = None
     
     meli_xml_enviado: Optional[bool] = None
+    shopee_order_sn: Optional[str] = None
+    shopee_order_status: Optional[str] = None
+    shopee_buyer_username: Optional[str] = None
+    shopee_tracking_number: Optional[str] = None
+    shopee_shipping_carrier: Optional[str] = None
     shopee_xml_enviado: Optional[bool] = None
     shopee_historico: Optional[List[Dict[str, Any]]] = None
     tiktok_order_id: Optional[str] = None

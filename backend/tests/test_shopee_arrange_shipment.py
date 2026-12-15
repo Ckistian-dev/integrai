@@ -16,6 +16,7 @@ class TestShopeeArrangeShipment(unittest.TestCase):
         self.mock_config.environment = "production"
         self.mock_config.regras_atualizacao_status = []
         self.mock_db.query.return_value.filter.return_value.first.return_value = self.mock_config
+        self.service = ShopeeService(self.mock_db, id_empresa=1)
 
     @patch("requests.post")
     @patch("requests.get")
@@ -114,6 +115,48 @@ class TestShopeeArrangeShipment(unittest.TestCase):
         res = service.update_shopee_order_status(pedido=pedido)
         mock_arrange.assert_not_called()
         self.assertTrue(res.get("success"))
+
+    @patch.object(ShopeeService, "update_tracking_status")
+    @patch.object(ShopeeService, "arrange_shipment")
+    def test_shipped_aborts_pickup_when_arrange_shipment_warns_in_ready_to_ship(self, mock_arrange, mock_track):
+        mock_arrange.return_value = {"status": "warning", "message": "Sem método disponível", "data": {}}
+        pedido = MagicMock(spec=models.Pedido)
+        pedido.id = 99
+        pedido.shopee_order_sn = "261130ARRWARN"
+        pedido.shopee_order_status = "READY_TO_SHIP"
+        pedido.situacao = models.PedidoSituacaoEnum.despachado
+        pedido.status_intelipost = None
+        pedido.data_despacho = None
+
+        res = self.service.update_shopee_order_status(pedido, target_status="SHIPPED", is_manual=False)
+
+        self.assertFalse(res["success"])
+        self.assertEqual(res["status"], "warning")
+        mock_track.assert_not_called()
+        self.assertIsNone(pedido.data_despacho)
+
+    @patch("requests.get")
+    def test_arrange_shipment_records_history_on_warning_with_pedido(self, mock_get):
+        mock_resp_param = MagicMock()
+        mock_resp_param.status_code = 200
+        mock_resp_param.json.return_value = {
+            "error": "logistics.order_not_ready_to_ship",
+            "message": "Package is not ready to ship",
+        }
+        mock_get.return_value = mock_resp_param
+
+        pedido = MagicMock(spec=models.Pedido)
+        pedido.id = 100
+        pedido.shopee_order_sn = "261130ARRHIST"
+        pedido.shopee_order_status = "READY_TO_SHIP"
+        pedido.shopee_historico = []
+
+        res = self.service.arrange_shipment(order_sn="261130ARRHIST", pedido=pedido)
+
+        self.assertEqual(res["status"], "warning")
+        self.assertEqual(len(pedido.shopee_historico), 1)
+        self.assertFalse(pedido.shopee_historico[0]["sucesso"])
+        self.assertEqual(pedido.shopee_historico[0]["status_retorno"], "warning")
 
 if __name__ == '__main__':
     unittest.main()

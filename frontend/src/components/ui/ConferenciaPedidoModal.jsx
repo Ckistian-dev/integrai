@@ -1,8 +1,14 @@
 import React, { Fragment, useState, useEffect } from 'react';
 import { Transition, Dialog } from '@headlessui/react';
-import { X, Package, AlertTriangle } from 'lucide-react';
+import { X, Package, AlertTriangle, Loader2 } from 'lucide-react';
 import { toast } from 'react-toastify';
+import api from '../../api/axiosConfig';
 import { CreatableSelectInput } from './CreatableSelectInput';
+import {
+  extractUniqueProductIds,
+  getValidItemDescription,
+  resolvePedidoItemProductDisplay,
+} from '../../utils/pedidoItens';
 
 const ConferenciaPedidoModal = ({
   isOpen,
@@ -17,6 +23,8 @@ const ConferenciaPedidoModal = ({
 }) => {
   const [volumes, setVolumes] = useState('');
   const [embalador, setEmbalador] = useState('');
+  const [produtosMap, setProdutosMap] = useState({});
+  const [isLoadingProdutos, setIsLoadingProdutos] = useState(false);
 
   const isEmbalagemConferencia = showVolumes || showEmbalador;
   const isSituacaoEmbalagem = pedido?.situacao && String(pedido.situacao).trim().toLowerCase() === 'embalagem';
@@ -36,6 +44,48 @@ const ConferenciaPedidoModal = ({
       }
     }
   }, [pedido, showVolumes, showEmbalador]);
+
+  useEffect(() => {
+    if (!isOpen || !pedido || !Array.isArray(pedido.itens) || pedido.itens.length === 0) {
+      setProdutosMap({});
+      setIsLoadingProdutos(false);
+      return;
+    }
+
+    const uniqueIds = extractUniqueProductIds(pedido.itens);
+    if (uniqueIds.length === 0) {
+      setProdutosMap({});
+      setIsLoadingProdutos(false);
+      return;
+    }
+
+    let active = true;
+    const fetchProdutos = async () => {
+      setIsLoadingProdutos(true);
+      const loaded = {};
+      await Promise.all(
+        uniqueIds.map(async (id) => {
+          try {
+            const res = await api.get(`/generic/produtos/${id}`);
+            if (res.data) {
+              loaded[String(id)] = res.data;
+            }
+          } catch (err) {
+            console.error(`Erro ao buscar produto ${id} na conferência:`, err);
+          }
+        })
+      );
+      if (active) {
+        setProdutosMap(loaded);
+        setIsLoadingProdutos(false);
+      }
+    };
+
+    fetchProdutos();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, pedido]);
 
   if (!isOpen || !pedido) return null;
 
@@ -168,7 +218,12 @@ const ConferenciaPedidoModal = ({
                     )}
                   </div>
 
-                  <h4 className="text-lg font-semibold text-gray-800 mb-2">Itens e Ordens</h4>
+                  <div className="flex items-center gap-2 mb-2">
+                    <h4 className="text-lg font-semibold text-gray-800">Itens e Ordens</h4>
+                    {isLoadingProdutos && (
+                      <Loader2 className="w-4 h-4 animate-spin text-gray-400" aria-label="Carregando produtos" />
+                    )}
+                  </div>
                   <div className="overflow-x-auto border rounded-lg">
                     <table className="min-w-full divide-y divide-gray-200">
                       <thead className="bg-gray-50">
@@ -180,14 +235,25 @@ const ConferenciaPedidoModal = ({
                         </tr>
                       </thead>
                       <tbody className="bg-white divide-y divide-gray-200">
-                        {pedido.itens && pedido.itens.map((item, idx) => (
-                          <tr key={idx}>
-                            <td className="px-4 py-3 text-sm text-gray-900">{item.descricao || item.nome || (item.id_produto ? `Produto #${item.id_produto}` : `Item ${idx + 1}`)}</td>
-                            <td className="px-4 py-3 text-sm text-center font-bold">{item.quantidade}</td>
-                            <td className="px-4 py-3 text-sm text-center text-gray-500">{item.numero_a_produzir || 0}</td>
-                            <td className="px-4 py-3 text-sm text-center text-gray-500">{item.numero_a_retirar || 0}</td>
-                          </tr>
-                        ))}
+                        {pedido.itens && pedido.itens.map((item, idx) => {
+                          const { descricao, sku, produtoInfo } = resolvePedidoItemProductDisplay(item, idx, produtosMap);
+                          const hasValidStoredDesc = Boolean(getValidItemDescription(item?.descricao) || getValidItemDescription(item?.nome));
+                          const displayDescricao = isLoadingProdutos && !produtoInfo && !hasValidStoredDesc
+                            ? 'Carregando...'
+                            : descricao;
+
+                          return (
+                            <tr key={idx}>
+                              <td className="px-4 py-3 text-sm text-gray-900">
+                                {displayDescricao}
+                                {sku && <span className="block text-xs text-gray-400">{sku}</span>}
+                              </td>
+                              <td className="px-4 py-3 text-sm text-center font-bold">{item.quantidade}</td>
+                              <td className="px-4 py-3 text-sm text-center text-gray-500">{item.numero_a_produzir || 0}</td>
+                              <td className="px-4 py-3 text-sm text-center text-gray-500">{item.numero_a_retirar || 0}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

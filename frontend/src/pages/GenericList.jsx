@@ -1433,7 +1433,7 @@ const GenericList = () => {
           return itm?.id_sequencial ?? id;
         });
 
-        await api.put(`/generic/${modelName}/batch-update`, {
+        const res = await api.put(`/generic/${modelName}/batch-update`, {
           ids: targetBatchIds,
           item_data: payload
         });
@@ -1457,9 +1457,12 @@ const GenericList = () => {
           ? `${count} pedidos marcados como entregues com sucesso!`
           : `${count} itens atualizados com sucesso!`
         );
+        if (res?.data?.meli_sync_warnings?.length) {
+          toast.warning(`Mercado Livre: ${res.data.meli_sync_warnings.join('; ')}`);
+        }
       } else {
         const idToUpdate = selectedItem?.id_sequencial ?? selectedRowId;
-        await api.put(`/generic/${modelName}/${idToUpdate}`, payload);
+        const res = await api.put(`/generic/${modelName}/${idToUpdate}`, payload);
 
         if (statusFilter) {
           setData(prev => prev.filter((item) => item.id !== selectedRowId && item.id_sequencial !== selectedRowId && item.id_sequencial !== idToUpdate && item.id !== idToUpdate));
@@ -1479,6 +1482,10 @@ const GenericList = () => {
           ? `Pedido marcado como entregue com sucesso.`
           : `Item alterado para ${newStatus} com sucesso.`
         );
+        const meliSyncWarning = res?.headers?.['x-meli-sync-warning'];
+        if (meliSyncWarning) {
+          toast.warning(`Mercado Livre: ${meliSyncWarning}`);
+        }
       }
 
     } catch (err) {
