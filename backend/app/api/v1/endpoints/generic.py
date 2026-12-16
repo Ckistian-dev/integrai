@@ -47,7 +47,86 @@ from app.core.error_codes import (
 TZ_BR = timezone(timedelta(hours=-3))
 
 import re
-from app.utils.validators import validar_cpf, validar_cnpj
+from app.utils.validators import validar_cpf, validar_cnpj, validar_cpf_cnpj
+from app.core.service.cadastro_utils import DUMMY_CPF_CNPJS, find_cadastro_by_cpf_cnpj
+from app.fiscal.sanitizer import only_alnum_upper, sanitize_sefaz_text
+
+_GENERIC_FISCAL_MODELS = frozenset({
+    "cadastros",
+    "empresas",
+    "produtos",
+    "pedidos",
+    "nfe_inutilizacoes",
+    "nfe_recebidas",
+    "processos_importacao",
+    "processo_importacao_itens",
+    "processo_importacao_adicoes",
+    "tributacoes",
+    "regras_tributarias",
+    "embalagens",
+    "contas",
+    "estoque",
+    "classificacao_contabil",
+    "classificacoes_contabeis",
+})
+
+
+def _sanitize_generic_item_strings(model_name: str, item_data: Dict[str, Any]) -> None:
+    model_key = (model_name or "").lower().strip()
+    is_fiscal = model_key in _GENERIC_FISCAL_MODELS
+    for key, value in item_data.items():
+        if isinstance(value, enum.Enum) or not isinstance(value, str):
+            continue
+        if not is_fiscal or key in schemas._FISCAL_RAW_EXCLUDED_FIELDS:
+            item_data[key] = value.strip()
+        elif key in schemas._FISCAL_MULTILINE_SEMI_FIELDS:
+            item_data[key] = sanitize_sefaz_text(value, newline_sep="; ")
+        elif key in schemas._FISCAL_PRESERVE_NEWLINE_FIELDS:
+            lines = [sanitize_sefaz_text(line) for line in value.splitlines()]
+            item_data[key] = "\n".join(line for line in lines if line).strip()
+        else:
+            item_data[key] = sanitize_sefaz_text(value)
+    if model_key in ("cadastros", "empresas"):
+        for field in ("nome_razao", "fantasia", "razao"):
+            if field in item_data and isinstance(item_data[field], str):
+                item_data[field] = item_data[field].upper()
+
+
+def _validate_cadastro_cpf_cnpj_and_uniqueness(
+    db: Session,
+    id_empresa: int,
+    item_data: Dict[str, Any],
+    *,
+    db_obj: Optional[models.Cadastro] = None,
+) -> None:
+    cpf_cnpj = item_data.get("cpf_cnpj")
+    if not cpf_cnpj:
+        return
+    clean_doc = only_alnum_upper(cpf_cnpj)
+    tipo_pessoa = item_data.get("tipo_pessoa") or (getattr(db_obj, "tipo_pessoa", None) if db_obj else None)
+    tipo_str = tipo_pessoa.value if hasattr(tipo_pessoa, "value") else str(tipo_pessoa or "").lower()
+
+    if clean_doc not in DUMMY_CPF_CNPJS:
+        if tipo_str == "fisica":
+            if len(clean_doc) != 11 or not clean_doc.isdigit() or not validar_cpf(clean_doc):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CPF informado é inválido.")
+        elif tipo_str == "juridica":
+            if len(clean_doc) != 14 or not validar_cnpj(clean_doc):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CNPJ informado é inválido.")
+        else:
+            if not validar_cpf_cnpj(clean_doc):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ).",
+                )
+            item_data["tipo_pessoa"] = "fisica" if len(clean_doc) == 11 else "juridica"
+
+    existing = find_cadastro_by_cpf_cnpj(db, id_empresa, clean_doc, prefer_tipo=None)
+    if existing and (db_obj is None or existing.id != db_obj.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Já existe {'outro ' if db_obj else 'um '}cadastro com o CPF/CNPJ {cpf_cnpj}.",
+        )
 
 from app.crud import crud_user
 
@@ -2899,52 +2978,12 @@ def create_item(
     # Resolução de IDs de tabelas relacionadas para id_sequencial
     resolve_related_ids(db, registry["model"], item_data, current_user.id_empresa)
 
-    # --- Validação: Trim em todos os campos de string ---
-    for key, value in item_data.items():
-        if isinstance(value, str):
-            item_data[key] = value.strip()
-
-    # Normalização para Caixa Alta (Cadastro e Empresa)
-    if model_name in ["cadastros", "empresas"]:
-        for field in ["nome_razao", "fantasia", "razao"]:
-            if field in item_data and isinstance(item_data[field], str):
-                item_data[field] = item_data[field].upper()
+    # --- Validação: Trim e sanitização fiscal em campos de string ---
+    _sanitize_generic_item_strings(model_name, item_data)
 
     # Validação de Duplicidade e Integridade para Cadastros (CPF/CNPJ único por Empresa)
     if model_name == "cadastros":
-        cpf_cnpj = item_data.get("cpf_cnpj")
-        tipo_pessoa = item_data.get("tipo_pessoa")
-        tipo_str = tipo_pessoa.value if hasattr(tipo_pessoa, "value") else str(tipo_pessoa or "").lower()
-        if cpf_cnpj:
-            clean_doc = re.sub(r'[^a-zA-Z0-9]', '', str(cpf_cnpj))
-            if clean_doc not in ("00000000000", "00000000000000"):
-                if tipo_str == "fisica":
-                    if len(clean_doc) != 11 or not clean_doc.isdigit() or not validar_cpf(clean_doc):
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CPF informado é inválido.")
-                elif tipo_str == "juridica":
-                    if len(clean_doc) != 14 or not validar_cnpj(clean_doc):
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CNPJ informado é inválido.")
-                else:
-                    if len(clean_doc) == 11 and clean_doc.isdigit():
-                        if not validar_cpf(clean_doc):
-                            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CPF informado é inválido.")
-                        item_data["tipo_pessoa"] = "fisica"
-                    elif len(clean_doc) == 14:
-                        if not validar_cnpj(clean_doc):
-                            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CNPJ informado é inválido.")
-                        item_data["tipo_pessoa"] = "juridica"
-                    else:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ)."
-                        )
-
-            existing = db.query(models.Cadastro).filter(
-                models.Cadastro.cpf_cnpj == cpf_cnpj,
-                models.Cadastro.id_empresa == current_user.id_empresa
-            ).first()
-            if existing:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Já existe um cadastro com o CPF/CNPJ {cpf_cnpj}.")
+        _validate_cadastro_cpf_cnpj_and_uniqueness(db, current_user.id_empresa, item_data)
 
     # 🎯 LÓGICA ESPECÍFICA: Preencher data_validade padrão para Pedidos
     if model_name == "pedidos":
@@ -3508,10 +3547,8 @@ def update_item(
     # Resolução de IDs de tabelas relacionadas para id_sequencial
     resolve_related_ids(db, registry["model"], item_data, current_user.id_empresa)
 
-    # --- Validação: Trim em todos os campos de string ---
-    for key, value in item_data.items():
-        if isinstance(value, str):
-            item_data[key] = value.strip()
+    # --- Validação: Trim e sanitização fiscal em campos de string ---
+    _sanitize_generic_item_strings(model_name, item_data)
 
     # Busca o objeto existente
     db_obj = registry["crud"].get(
@@ -3523,48 +3560,11 @@ def update_item(
     if not db_obj:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    # Normalização para Caixa Alta (Cadastro e Empresa)
-    if model_name in ["cadastros", "empresas"]:
-        for field in ["nome_razao", "fantasia", "razao"]:
-            if field in item_data and isinstance(item_data[field], str):
-                item_data[field] = item_data[field].upper()
-
     # Validação de Duplicidade e Integridade para Cadastros (CPF/CNPJ único por Empresa)
     if model_name == "cadastros":
-        cpf_cnpj = item_data.get("cpf_cnpj")
-        tipo_pessoa = item_data.get("tipo_pessoa") or getattr(db_obj, "tipo_pessoa", None)
-        tipo_str = tipo_pessoa.value if hasattr(tipo_pessoa, "value") else str(tipo_pessoa or "").lower()
-        if cpf_cnpj:
-            clean_doc = re.sub(r'[^a-zA-Z0-9]', '', str(cpf_cnpj))
-            if clean_doc not in ("00000000000", "00000000000000"):
-                if tipo_str == "fisica":
-                    if len(clean_doc) != 11 or not clean_doc.isdigit() or not validar_cpf(clean_doc):
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CPF informado é inválido.")
-                elif tipo_str == "juridica":
-                    if len(clean_doc) != 14 or not validar_cnpj(clean_doc):
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CNPJ informado é inválido.")
-                else:
-                    if len(clean_doc) == 11 and clean_doc.isdigit():
-                        if not validar_cpf(clean_doc):
-                            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CPF informado é inválido.")
-                        item_data["tipo_pessoa"] = "fisica"
-                    elif len(clean_doc) == 14:
-                        if not validar_cnpj(clean_doc):
-                            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CNPJ informado é inválido.")
-                        item_data["tipo_pessoa"] = "juridica"
-                    else:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ)."
-                        )
-
-            existing = db.query(models.Cadastro).filter(
-                models.Cadastro.cpf_cnpj == cpf_cnpj,
-                models.Cadastro.id_empresa == current_user.id_empresa,
-                models.Cadastro.id != db_obj.id
-            ).first()
-            if existing:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Já existe outro cadastro com o CPF/CNPJ {cpf_cnpj}.")
+        _validate_cadastro_cpf_cnpj_and_uniqueness(
+            db, current_user.id_empresa, item_data, db_obj=db_obj
+        )
 
     if model_name == "pedidos":
         _validate_pedido_required_fields(item_data, db_obj=db_obj)

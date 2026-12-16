@@ -1,11 +1,60 @@
-from pydantic import BaseModel as PydanticBaseModel, EmailStr, Field, field_serializer, field_validator, model_validator, ConfigDict
+from pydantic import BaseModel as PydanticBaseModel, EmailStr, Field, ValidationInfo, field_serializer, field_validator, model_validator, ConfigDict
 from typing import Optional, List, Any, Dict, Type
+import enum
 import re
 from app.utils.validators import validar_cpf, validar_cnpj
+from app.fiscal.sanitizer import only_digits, sanitize_sefaz_text
+
+_FISCAL_RAW_EXCLUDED_FIELDS = frozenset({
+    "senha",
+    "password",
+    "certificado_senha",
+    "url_logo",
+    "url_imagem",
+    "xml_autorizado",
+    "xml_retorno",
+    "xml_completo",
+    "pdf_danfe",
+    "pdf_cce",
+    "cor_sidebar",
+    "intelipost_tracking_url",
+    "api_key",
+    "partner_key",
+    "client_secret",
+    "consumer_secret",
+    "app_secret",
+    "access_token",
+    "refresh_token",
+    "token_secret",
+    "webhook_token",
+    "payload_origem",
+    "xml_origem",
+})
+_FISCAL_MULTILINE_SEMI_FIELDS = frozenset({"observacoes_nf", "correcao"})
+_FISCAL_PRESERVE_NEWLINE_FIELDS = frozenset({"observacao", "observacoes"})
+
 
 class BaseModel(PydanticBaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
     id_sequencial: Optional[int] = None
+
+
+class FiscalBaseModel(BaseModel):
+    """Base schema applying whitespace stripping and SEFAZ-safe text cleaning without truncating ERP fields."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def sanitize_fiscal_strings(cls, value: Any, info: ValidationInfo) -> Any:
+        if isinstance(value, enum.Enum) or not isinstance(value, str) or info.field_name in _FISCAL_RAW_EXCLUDED_FIELDS:
+            return value
+        if info.field_name in _FISCAL_MULTILINE_SEMI_FIELDS:
+            return sanitize_sefaz_text(value, newline_sep="; ")
+        if info.field_name in _FISCAL_PRESERVE_NEWLINE_FIELDS:
+            lines = [sanitize_sefaz_text(line) for line in value.splitlines()]
+            return "\n".join(line for line in lines if line).strip()
+        return sanitize_sefaz_text(value)
 from datetime import datetime, date
 from decimal import Decimal
 
@@ -65,6 +114,9 @@ class FieldMetadata(BaseModel):
     read_only: bool = False
     visible: bool = True
     ui_type: Optional[str] = None
+    max_length: Optional[int] = None
+    xml_max_length: Optional[int] = None
+    fiscal_sanitize: Optional[bool] = None
 
 class ModelMetadata(BaseModel):
     model_name: str
@@ -78,7 +130,7 @@ class ModelMetadata(BaseModel):
 
 # --- 1. Schemas da Empresa ---
 
-class EmpresaBase(BaseModel):
+class EmpresaBase(FiscalBaseModel):
     cnpj: str = Field(..., max_length=18)
     razao: str
     fantasia: Optional[str] = None
@@ -89,7 +141,7 @@ class EmpresaBase(BaseModel):
     cep: str = Field(..., max_length=9)
     estado: Optional[EstadoEnum] = None
     cidade: Optional[str] = None
-    cidade_ibge: Optional[str] = None
+    cidade_ibge: Optional[str] = Field(None, max_length=7)
     bairro: Optional[str] = None
     logradouro: Optional[str] = None
     numero: Optional[str] = None
@@ -111,11 +163,19 @@ class EmpresaBase(BaseModel):
 class EmpresaCreate(EmpresaBase):
     certificado_arquivo: Optional[bytes] = None
 
+    @model_validator(mode='after')
+    def validate_cnpj_and_cep(self):
+        if not validar_cnpj(self.cnpj):
+            raise ValueError("CNPJ informado é inválido.")
+        if len(only_digits(self.cep)) != 8:
+            raise ValueError("CEP deve conter exatamente 8 dígitos.")
+        return self
+
     @field_serializer('crt')
     def serialize_crt(self, crt: EmpresaCRTEnum, _info):
         return crt.name
 
-class EmpresaUpdate(BaseModel):
+class EmpresaUpdate(FiscalBaseModel):
     cnpj: Optional[str] = Field(None, max_length=18)
     razao: Optional[str] = None
     fantasia: Optional[str] = None
@@ -126,7 +186,7 @@ class EmpresaUpdate(BaseModel):
     cep: Optional[str] = Field(None, max_length=9)
     estado: Optional[EstadoEnum] = None
     cidade: Optional[str] = None
-    cidade_ibge: Optional[str] = None
+    cidade_ibge: Optional[str] = Field(None, max_length=7)
     bairro: Optional[str] = None
     logradouro: Optional[str] = None
     numero: Optional[str] = None
@@ -145,12 +205,21 @@ class EmpresaUpdate(BaseModel):
     id_classificacao_contabil_cancelamento: Optional[int] = None
     validade_orcamento: Optional[int] = None
 
+    @model_validator(mode='after')
+    def validate_cnpj_and_cep(self):
+        if self.cnpj is not None and not validar_cnpj(self.cnpj):
+            raise ValueError("CNPJ informado é inválido.")
+        if self.cep is not None and len(only_digits(self.cep)) != 8:
+            raise ValueError("CEP deve conter exatamente 8 dígitos.")
+        return self
+
     @field_serializer('crt')
     def serialize_crt(self, crt: Optional[EmpresaCRTEnum], _info):
         return crt.name if crt else None
 
 class Empresa(EmpresaBase):  # RENOMEADO de EmpresaRead para Empresa
     id: int
+    cidade_ibge: Optional[str] = None
     criado_em: datetime
     atualizado_em: Optional[datetime] = None
     certificado_arquivo: Optional[bytes] = Field(default=None, exclude=True)
@@ -253,14 +322,14 @@ def _validate_cpf_cnpj_value(v: str, tipo: Any) -> None:
             raise ValueError("Documento CPF/CNPJ inválido (deve conter 11 dígitos para CPF ou 14 dígitos/caracteres para CNPJ).")
 
 
-class CadastroBase(BaseModel):
+class CadastroBase(FiscalBaseModel):
     tipo_pessoa: CadastroTipoPessoaEnum = CadastroTipoPessoaEnum.fisica
     cpf_cnpj: Optional[str] = Field(None, max_length=18)
     id_estrangeiro: Optional[str] = Field(None, max_length=20)
     nome_razao: str
     fantasia: Optional[str] = None
     tipo_cadastro: CadastroTipoCadastroEnum = CadastroTipoCadastroEnum.cliente
-    email: Optional[str] = None
+    email: Optional[str] = Field(None, max_length=60)
     telefone: Optional[str] = None
     celular: Optional[str] = None
     indicador_ie: Optional[CadastroIndicadorIEEnum] = CadastroIndicadorIEEnum.nao_contribuinte
@@ -268,7 +337,7 @@ class CadastroBase(BaseModel):
     cep: Optional[str] = Field(None, max_length=9)
     estado: Optional[EstadoEnum] = None
     cidade: Optional[str] = None
-    cidade_ibge: Optional[str] = None
+    cidade_ibge: Optional[str] = Field(None, max_length=7)
     codigo_pais: Optional[str] = Field(None, max_length=4)
     nome_pais: Optional[str] = None
     bairro: Optional[str] = None
@@ -300,14 +369,14 @@ class CadastroCreate(CadastroBase):
             raise ValueError("CEP deve conter exatamente 8 dígitos para cadastros nacionais.")
         return self
 
-class CadastroUpdate(BaseModel):
+class CadastroUpdate(FiscalBaseModel):
     tipo_pessoa: Optional[CadastroTipoPessoaEnum] = None
     cpf_cnpj: Optional[str] = Field(None, max_length=18)
     id_estrangeiro: Optional[str] = Field(None, max_length=20)
     nome_razao: Optional[str] = None
     fantasia: Optional[str] = None
     tipo_cadastro: Optional[CadastroTipoCadastroEnum] = None
-    email: Optional[str] = None
+    email: Optional[str] = Field(None, max_length=60)
     telefone: Optional[str] = None
     celular: Optional[str] = None
     indicador_ie: Optional[CadastroIndicadorIEEnum] = None
@@ -315,7 +384,7 @@ class CadastroUpdate(BaseModel):
     cep: Optional[str] = Field(None, max_length=9)
     estado: Optional[EstadoEnum] = None
     cidade: Optional[str] = None
-    cidade_ibge: Optional[str] = None
+    cidade_ibge: Optional[str] = Field(None, max_length=7)
     codigo_pais: Optional[str] = Field(None, max_length=4)
     nome_pais: Optional[str] = None
     bairro: Optional[str] = None
@@ -344,6 +413,8 @@ class Cadastro(CadastroBase):  # RENOMEADO de CadastroRead para Cadastro
     id: int
     id_empresa: int
     cpf_cnpj: Optional[str] = None
+    email: Optional[str] = None
+    cidade_ibge: Optional[str] = None
     criado_em: datetime
     atualizado_em: Optional[datetime] = None
 
@@ -352,7 +423,7 @@ class Cadastro(CadastroBase):  # RENOMEADO de CadastroRead para Cadastro
 
 # --- 4. Schemas de Embalagem ---
 
-class EmbalagemBase(BaseModel):
+class EmbalagemBase(FiscalBaseModel):
     descricao: str
     regras: Optional[Dict[str, Any]] = None
     simulacao_exemplo: Optional[Dict[str, Any]] = None
@@ -361,7 +432,7 @@ class EmbalagemBase(BaseModel):
 class EmbalagemCreate(EmbalagemBase):
     pass
 
-class EmbalagemUpdate(BaseModel):
+class EmbalagemUpdate(FiscalBaseModel):
     descricao: Optional[str] = None
     regras: Optional[Dict[str, Any]] = None
     simulacao_exemplo: Optional[Dict[str, Any]] = None
@@ -377,7 +448,7 @@ class Embalagem(EmbalagemBase):  # RENOMEADO de EmbalagemRead para Embalagem
 
 # --- 5. Schemas de Produto ---
 
-class ProdutoBase(BaseModel):
+class ProdutoBase(FiscalBaseModel):
     sku: str
     gtin: Optional[str] = None
     variacoes: Optional[List[str]] = []
@@ -393,11 +464,11 @@ class ProdutoBase(BaseModel):
     url_imagem: Optional[str] = None
     classificacao_fiscal: Optional[str] = None
     origem: ProdutoOrigemEnum = ProdutoOrigemEnum.nacional
-    ncm: Optional[str] = None
-    cest: Optional[str] = None
+    ncm: Optional[str] = Field(None, max_length=10)
+    cest: Optional[str] = Field(None, max_length=9)
     anp: Optional[str] = None
     escala_relevante: bool = True
-    cnpj_fabricante: Optional[str] = None
+    cnpj_fabricante: Optional[str] = Field(None, max_length=18)
     ipi_aliquota: Decimal = Field(0)
     preco: Optional[Decimal] = Field(None)
     custo: Optional[Decimal] = Field(None)
@@ -414,7 +485,7 @@ class ProdutoBase(BaseModel):
 class ProdutoCreate(ProdutoBase):
     pass
 
-class ProdutoUpdate(BaseModel):
+class ProdutoUpdate(FiscalBaseModel):
     sku: Optional[str] = None
     gtin: Optional[str] = None
     descricao: Optional[str] = None
@@ -429,11 +500,11 @@ class ProdutoUpdate(BaseModel):
     url_imagem: Optional[str] = None
     classificacao_fiscal: Optional[str] = None
     origem: Optional[ProdutoOrigemEnum] = None
-    ncm: Optional[str] = None
-    cest: Optional[str] = None
+    ncm: Optional[str] = Field(None, max_length=10)
+    cest: Optional[str] = Field(None, max_length=9)
     anp: Optional[str] = None
     escala_relevante: Optional[bool] = None
-    cnpj_fabricante: Optional[str] = None
+    cnpj_fabricante: Optional[str] = Field(None, max_length=18)
     ipi_aliquota: Optional[Decimal] = Field(None)
     preco: Optional[Decimal] = Field(None)
     custo: Optional[Decimal] = Field(None)
@@ -450,6 +521,9 @@ class Produto(ProdutoBase):  # RENOMEADO de ProdutoRead para Produto
     id: int
     id_sequencial: Optional[int] = None
     id_empresa: int
+    ncm: Optional[str] = None
+    cest: Optional[str] = None
+    cnpj_fabricante: Optional[str] = None
     
     embalagem: Optional["Embalagem"] = None # Atualizada a referência
     fornecedor: Optional["Cadastro"] = None # Atualizada a referência
@@ -460,7 +534,7 @@ class Produto(ProdutoBase):  # RENOMEADO de ProdutoRead para Produto
     class Config:
         from_attributes = True
 
-class NotaFiscalRecebida(BaseModel):
+class NotaFiscalRecebida(FiscalBaseModel):
     id: int
     chave_acesso: Optional[str] = None
     nsu: Optional[str] = None
@@ -475,10 +549,10 @@ class NotaFiscalRecebida(BaseModel):
     class Config:
         from_attributes = True
 
-class NotaFiscalRecebidaCreate(BaseModel):
+class NotaFiscalRecebidaCreate(FiscalBaseModel):
     pass
 
-class NotaFiscalRecebidaUpdate(BaseModel):
+class NotaFiscalRecebidaUpdate(FiscalBaseModel):
     ja_importado: Optional[bool] = None
     situacao_manifestacao: Optional[str] = None
 
@@ -487,7 +561,7 @@ Nfe_recebidaCreate = NotaFiscalRecebidaCreate
 Nfe_recebidaUpdate = NotaFiscalRecebidaUpdate
 
 # --- Schemas de Inutilização de NF-e ---
-class NfeInutilizacao(BaseModel):
+class NfeInutilizacao(FiscalBaseModel):
     id: int
     modelo: str = "55"
     serie: int = 1
@@ -507,7 +581,7 @@ class NfeInutilizacao(BaseModel):
     class Config:
         from_attributes = True
 
-class NfeInutilizacaoCreate(BaseModel):
+class NfeInutilizacaoCreate(FiscalBaseModel):
     modelo: Optional[str] = "55"
     serie: int = 1
     numero_inicial: int
@@ -515,7 +589,7 @@ class NfeInutilizacaoCreate(BaseModel):
     ano: Optional[int] = None
     justificativa: str
 
-class NfeInutilizacaoUpdate(BaseModel):
+class NfeInutilizacaoUpdate(FiscalBaseModel):
     justificativa: Optional[str] = None
 
 Nfe_inutilizacao = NfeInutilizacao
@@ -527,7 +601,7 @@ Nfe_inutilizacoesUpdate = NfeInutilizacaoUpdate
 
 # --- 6. Schemas de Conta (Pagar/Receber) ---
 
-class ContaBase(BaseModel):
+class ContaBase(FiscalBaseModel):
     tipo_conta: ContaTipoEnum = ContaTipoEnum.a_receber
     situacao: ContaSituacaoEnum = ContaSituacaoEnum.em_aberto
     descricao: Optional[str] = None
@@ -546,7 +620,7 @@ class ContaBase(BaseModel):
 class ContaCreate(ContaBase):
     pass
 
-class ContaUpdate(BaseModel):
+class ContaUpdate(FiscalBaseModel):
     tipo_conta: Optional[ContaTipoEnum] = None
     situacao: Optional[ContaSituacaoEnum] = None
     descricao: Optional[str] = None
@@ -577,7 +651,7 @@ class Conta(ContaBase):  # RENOMEADO de ContaRead para Conta
 
 # --- 7. Schemas de Estoque ---
 
-class EstoqueBase(BaseModel):
+class EstoqueBase(FiscalBaseModel):
     id_produto: int
     lote: Optional[str] = None
     deposito: Optional[str] = None
@@ -591,7 +665,7 @@ class EstoqueBase(BaseModel):
 class EstoqueCreate(EstoqueBase):
     pass
 
-class EstoqueUpdate(BaseModel):
+class EstoqueUpdate(FiscalBaseModel):
     id_produto: Optional[int] = None
     lote: Optional[str] = None
     deposito: Optional[str] = None
@@ -616,7 +690,7 @@ class Estoque(EstoqueBase):  # RENOMEADO de EstoqueRead para Estoque
 
 # --- 8. Schemas de Pedido ---
 
-class PedidoBase(BaseModel):
+class PedidoBase(FiscalBaseModel):
     data_orcamento: Optional[date] = None
     data_validade: Optional[date] = None
     data_pedido: Optional[date] = None
@@ -667,9 +741,9 @@ class PedidoBase(BaseModel):
     tiktok_xml_enviado: Optional[bool] = False
     tiktok_historico: Optional[Any] = []
 
-    veiculo_placa: Optional[str] = None
+    veiculo_placa: Optional[str] = Field(None, max_length=8)
     veiculo_uf: Optional[EstadoEnum] = None
-    veiculo_antt: Optional[str] = None
+    veiculo_antt: Optional[str] = Field(None, max_length=20)
     
     volumes_quantidade: Optional[int] = None
     volumes_especie: Optional[str] = None
@@ -728,7 +802,7 @@ class PedidoBase(BaseModel):
 class PedidoCreate(PedidoBase):
     pass
 
-class PedidoUpdate(BaseModel):
+class PedidoUpdate(FiscalBaseModel):
     data_orcamento: Optional[date] = None
     data_validade: Optional[date] = None
     data_pedido: Optional[date] = None
@@ -765,9 +839,9 @@ class PedidoUpdate(BaseModel):
     meli_xml_enviado: Optional[bool] = None
     meli_historico: Optional[List[Dict[str, Any]]] = None
 
-    veiculo_placa: Optional[str] = None
+    veiculo_placa: Optional[str] = Field(None, max_length=8)
     veiculo_uf: Optional[EstadoEnum] = None
-    veiculo_antt: Optional[str] = None
+    veiculo_antt: Optional[str] = Field(None, max_length=20)
     
     volumes_quantidade: Optional[int] = None
     volumes_especie: Optional[str] = None
@@ -839,6 +913,9 @@ class Pedido(PedidoBase):  # RENOMEADO de PedidoRead para Pedido
     id: int
     id_sequencial: Optional[int] = None
     id_empresa: int
+    veiculo_placa: Optional[str] = None
+    veiculo_antt: Optional[str] = None
+    endereco_cep: Optional[str] = None
     
     cliente: Optional["Cadastro"] = None # Atualizada a referência
     vendedor: Optional["Cadastro"] = None # Atualizada a referência
@@ -852,7 +929,7 @@ class Pedido(PedidoBase):  # RENOMEADO de PedidoRead para Pedido
 
 # --- 9. Schemas de Regra Tributária ---
 
-class TributacaoBase(BaseModel):
+class TributacaoBase(FiscalBaseModel):
     descricao: Optional[str] = None
     regime_emitente: Optional[RegraRegimeEmitenteEnum] = None
     tipo_operacao: Optional[RegraTipoOperacaoEnum] = None
@@ -893,7 +970,7 @@ class TributacaoBase(BaseModel):
 class TributacaoCreate(TributacaoBase):
     pass
 
-class TributacaoUpdate(BaseModel):
+class TributacaoUpdate(FiscalBaseModel):
     descricao: Optional[str] = None
     regime_emitente: Optional[RegraRegimeEmitenteEnum] = None
     tipo_operacao: Optional[RegraTipoOperacaoEnum] = None
@@ -942,7 +1019,7 @@ class Tributacao(TributacaoBase):  # RENOMEADO de TributacaoRead para Tributacao
 
 # --- 13. Schemas de Classificação Contábil ---
 
-class ClassificacaoContabilBase(BaseModel):
+class ClassificacaoContabilBase(FiscalBaseModel):
     grupo: str
     descricao: str
     tipo: str
@@ -952,7 +1029,7 @@ class ClassificacaoContabilBase(BaseModel):
 class ClassificacaoContabilCreate(ClassificacaoContabilBase):
     pass
 
-class ClassificacaoContabilUpdate(BaseModel):
+class ClassificacaoContabilUpdate(FiscalBaseModel):
     grupo: Optional[str] = None
     descricao: Optional[str] = None
     tipo: Optional[str] = None
@@ -1429,7 +1506,7 @@ class Relatorio(RelatorioBase):
 
 # --- 15. Schemas de Processo de Importação ---
 
-class ProcessoImportacaoAdicaoBase(BaseModel):
+class ProcessoImportacaoAdicaoBase(FiscalBaseModel):
     n_adicao: int = 1
     ncm: Optional[str] = Field(None, max_length=10)
     aliquota_ii: Decimal = Decimal("0")
@@ -1447,7 +1524,7 @@ class ProcessoImportacaoAdicaoCreate(ProcessoImportacaoAdicaoBase):
     pass
 
 
-class ProcessoImportacaoAdicaoUpdate(BaseModel):
+class ProcessoImportacaoAdicaoUpdate(FiscalBaseModel):
     n_adicao: Optional[int] = None
     ncm: Optional[str] = Field(None, max_length=10)
     aliquota_ii: Optional[Decimal] = None
@@ -1472,7 +1549,7 @@ class ProcessoImportacaoAdicao(ProcessoImportacaoAdicaoBase):
     atualizado_em: Optional[datetime] = None
 
 
-class ProcessoImportacaoItemBase(BaseModel):
+class ProcessoImportacaoItemBase(FiscalBaseModel):
     id_adicao: Optional[int] = None
     id_produto: Optional[int] = None
     n_adicao: int = 1
@@ -1524,7 +1601,7 @@ class ProcessoImportacaoItemCreate(ProcessoImportacaoItemBase):
     pass
 
 
-class ProcessoImportacaoItemUpdate(BaseModel):
+class ProcessoImportacaoItemUpdate(FiscalBaseModel):
     id_adicao: Optional[int] = None
     id_produto: Optional[int] = None
     n_adicao: Optional[int] = None
@@ -1562,7 +1639,7 @@ class ProcessoImportacaoItem(ProcessoImportacaoItemBase):
     atualizado_em: Optional[datetime] = None
 
 
-class ProcessoImportacaoBase(BaseModel):
+class ProcessoImportacaoBase(FiscalBaseModel):
     numero_processo: str = Field(..., max_length=50)
     modalidade: ModalidadeImportacaoEnum = ModalidadeImportacaoEnum.DI
     status: StatusProcessoImportacaoEnum = StatusProcessoImportacaoEnum.rascunho
@@ -1597,7 +1674,7 @@ class ProcessoImportacaoCreate(ProcessoImportacaoBase):
     itens: List[ProcessoImportacaoItemCreate] = Field(default_factory=list)
 
 
-class ProcessoImportacaoUpdate(BaseModel):
+class ProcessoImportacaoUpdate(FiscalBaseModel):
     numero_processo: Optional[str] = Field(None, max_length=50)
     modalidade: Optional[ModalidadeImportacaoEnum] = None
     status: Optional[StatusProcessoImportacaoEnum] = None

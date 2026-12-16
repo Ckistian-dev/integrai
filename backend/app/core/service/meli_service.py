@@ -2,7 +2,6 @@ import httpx
 import requests
 import re
 import json
-import unicodedata
 import secrets
 import hashlib
 import base64
@@ -27,6 +26,7 @@ from app.core.service.cadastro_utils import (
     find_cadastro_by_cpf_cnpj,
     uppercase_cadastro_names,
 )
+from app.fiscal.sanitizer import only_digits, sanitize_sefaz_text, strip_accents
 
 logger = logging.getLogger(__name__)
 
@@ -248,14 +248,14 @@ class MeliService:
         """Sanitiza um campo textual de endereço, descartando valores mascarados."""
         if cls._is_masked_address_value(value):
             return ''
-        return str(value).strip()[:max_len]
+        return sanitize_sefaz_text(value, max_len=max_len)
 
     @classmethod
     def _clean_cep(cls, value) -> str:
         """Extrai apenas dígitos do CEP se o valor não estiver mascarado."""
         if cls._is_masked_address_value(value):
             return ''
-        return "".join(filter(str.isdigit, str(value)))[:9]
+        return only_digits(value, max_len=9)
 
     _UF_BY_STATE_NAME = {
         "ACRE": "AC",
@@ -295,8 +295,7 @@ class MeliService:
         raw = str(state_val).strip()
         if not raw:
             return None
-        nfkd = unicodedata.normalize("NFKD", raw)
-        ascii_upper = "".join(c for c in nfkd if not unicodedata.combining(c)).upper().strip()
+        ascii_upper = strip_accents(raw).upper().strip()
         ascii_upper = re.sub(r"\s+", " ", ascii_upper)
         if ascii_upper.startswith("BR-") or ascii_upper.startswith("BR "):
             ascii_upper = ascii_upper[3:].strip()
@@ -309,7 +308,7 @@ class MeliService:
 
     @classmethod
     def _lookup_viacep(cls, cep_digits: str) -> Optional[dict]:
-        clean_cep = "".join(filter(str.isdigit, str(cep_digits or "")))
+        clean_cep = only_digits(cep_digits)
         if len(clean_cep) != 8:
             return None
         try:
@@ -2402,15 +2401,12 @@ class MeliService:
         Mapeia tanto a situacao do pedido quanto o status de rastreio (Intelipost/Transportadora)
         com hierarquia de prioridades estrita para garantir transições corretas (ex: finalizado/entregue sobrepõe despachado).
         """
-        import unicodedata
-
         self.last_sync_info = {}
 
         def normalize_str(val):
             if not val:
                 return ""
-            val_str = str(val).strip().lower()
-            return ''.join(c for c in unicodedata.normalize('NFD', val_str) if unicodedata.category(c) != 'Mn')
+            return strip_accents(str(val).strip().lower())
 
         ml_order_ids = self._extract_ml_ids_from_pedido(pedido)
         if not ml_order_ids:

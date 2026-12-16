@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import re
 import time
-import unicodedata
 import anyio
 import threading
 from collections import OrderedDict
@@ -23,6 +22,7 @@ from app.core.service.intelipost_service import IntelipostService
 from app.crud import crud_user
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import IntelipostErrorCode, LogStatus
+from app.fiscal.sanitizer import strip_accents
 
 router = APIRouter()
 
@@ -190,8 +190,7 @@ def _normalize_intelipost_text(val: Any) -> str:
     """Normaliza estado Intelipost em maiúsculas sem acentos e com espaços colapsados."""
     if not val:
         return ""
-    raw = str(val).strip().upper()
-    no_accents = "".join(c for c in unicodedata.normalize("NFD", raw) if unicodedata.category(c) != "Mn")
+    no_accents = strip_accents(str(val).strip().upper())
     return " ".join(no_accents.split())
 
 

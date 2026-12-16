@@ -2,38 +2,55 @@ from fastapi import APIRouter, Depends, HTTPException, Body
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import Any, Optional, List, Dict
-from pydantic import BaseModel, Field
+from pydantic import Field, field_validator
 import io
 
 from app.core.db.database import get_db
+from app.core.db.schemas import FiscalBaseModel
 from app.api.dependencies import get_current_active_user
 from app.core.db import models
 from app.core.service.nfe_service import NFeService
 from app.core.security_guard import verify_model_access
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import NfeErrorCode, LogStatus
+from app.fiscal.sanitizer import sanitize_sefaz_field
 
 router = APIRouter()
 
-class EmitirNFeRequest(BaseModel):
+class EmitirNFeRequest(FiscalBaseModel):
     id_regra_tributaria: Optional[int] = None
     itens: Optional[List[Any]] = None
     total_nota: Optional[float] = None
     data_vencimento: Optional[str] = None
 
-class CancelarNFeRequest(BaseModel):
+class CancelarNFeRequest(FiscalBaseModel):
     justificativa: str
 
-class CorrigirNFeRequest(BaseModel):
+    @field_validator("justificativa")
+    @classmethod
+    def validate_justificativa(cls, v: str) -> str:
+        return sanitize_sefaz_field(v, "xJust")
+
+class CorrigirNFeRequest(FiscalBaseModel):
     correcao: str
 
-class InutilizarNFeRequest(BaseModel):
+    @field_validator("correcao")
+    @classmethod
+    def validate_correcao(cls, v: str) -> str:
+        return sanitize_sefaz_field(v, "xCorrecao")
+
+class InutilizarNFeRequest(FiscalBaseModel):
     modelo: str = Field("55", pattern=r"^(55|65|nfe|nfce|NFE|NFCE)$")
     serie: int = Field(..., ge=0, le=999)
     numero_inicial: int = Field(..., ge=1, le=999999999)
     numero_final: int = Field(..., ge=1, le=999999999)
     ano: Optional[int] = Field(None, ge=2000, le=2099)
     justificativa: str = Field(..., max_length=255)
+
+    @field_validator("justificativa")
+    @classmethod
+    def validate_justificativa(cls, v: str) -> str:
+        return sanitize_sefaz_field(v, "xJust")
 
 
 @router.post("/nfe/emitir/{pedido_id}")

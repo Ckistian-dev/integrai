@@ -3,7 +3,6 @@ import logging
 import json
 import re
 import time
-import unicodedata
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
@@ -19,6 +18,7 @@ from app.core.db.models import (
 
 from app.core.logger import log_info, log_error, log_warning
 from app.core.error_codes import MagentoErrorCode, LogStatus
+from app.fiscal.sanitizer import normalize_ie, only_alnum_upper, only_digits, sanitize_sefaz_text, strip_accents
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +86,7 @@ class MagentoService:
         """Remove acentos, normaliza pontuação para espaços e converte para minúsculas."""
         if not text:
             return ""
-        nfd = unicodedata.normalize("NFD", str(text))
-        sem_acento = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+        sem_acento = strip_accents(text)
         limpo = re.sub(r"[^a-z0-9]+", " ", sem_acento.lower())
         return " ".join(limpo.split())
 
@@ -856,12 +855,12 @@ class MagentoService:
             id_transportadora=id_transportadora,
             
             # --- ENDEREÇO DE ENTREGA IMPORTADO DO MAGENTO ---
-            endereco_cep="".join(filter(str.isdigit, str(shipping_address.get('postcode') or '')))[:9],
-            endereco_logradouro=rua,
-            endereco_numero=numero,
-            endereco_complemento=complemento,
-            endereco_bairro=bairro,
-            endereco_cidade=shipping_address.get('city'),
+            endereco_cep=only_digits(shipping_address.get('postcode'), max_len=9),
+            endereco_logradouro=sanitize_sefaz_text(rua) if rua else None,
+            endereco_numero=sanitize_sefaz_text(numero) if numero else None,
+            endereco_complemento=sanitize_sefaz_text(complemento) if complemento else None,
+            endereco_bairro=sanitize_sefaz_text(bairro) if bairro else None,
+            endereco_cidade=sanitize_sefaz_text(shipping_address.get('city')) if shipping_address.get('city') else None,
             endereco_estado=shipping_address.get('region_code'),
             
             # --- FORMA DE PAGAMENTO ---
@@ -1009,14 +1008,11 @@ class MagentoService:
                 code = str(attr.get('attribute_code', '')).lower()
                 val = attr.get('value')
                 if code in target_codes and val is not None and not isinstance(val, (bool, dict, list)):
-                    val_str = str(val).strip()
-                    if val_str.upper() in ['ISENTO', 'ISENTA', 'ISENTO/ISENTA', 'ISENTO / ISENTA']:
+                    ie_norm, ind_ie = normalize_ie(val)
+                    if ind_ie == 2:
                         return 'ISENTO'
-                    clean = "".join(c for c in val_str if c.isalnum()).upper()
-                    if clean in ['ISENTO', 'ISENTA']:
-                        return 'ISENTO'
-                    if clean and clean not in ['0', '00', '000', 'NAOINFORMADO', 'NAOPOSSUI', 'SEMIE', 'SEM', 'NULL', 'NONE']:
-                        return clean
+                    if ind_ie == 1 and ie_norm:
+                        return ie_norm
 
         # 2. Busca em extension_attributes (Customer, Billing e Order)
         ext_attrs = []
@@ -1028,31 +1024,30 @@ class MagentoService:
             for ext in ext_attrs:
                 for k, v in ext.items():
                     if k.lower() in target_codes and v is not None and not isinstance(v, (bool, dict, list)):
-                        val_str = str(v).strip()
-                        if val_str.upper() in ['ISENTO', 'ISENTA', 'ISENTO/ISENTA', 'ISENTO / ISENTA']:
+                        ie_norm, ind_ie = normalize_ie(v)
+                        if ind_ie == 2:
                             return 'ISENTO'
-                        clean = "".join(c for c in val_str if c.isalnum()).upper()
-                        if clean in ['ISENTO', 'ISENTA']:
-                            return 'ISENTO'
-                        if clean and clean not in ['0', '00', '000', 'NAOINFORMADO', 'NAOPOSSUI', 'SEMIE', 'SEM', 'NULL', 'NONE']:
-                            return clean
+                        if ind_ie == 1 and ie_norm:
+                            return ie_norm
 
         # 3. Se vat_id e taxvat forem diferentes, e um for CNPJ e o outro for IE
         vat_id = billing_dict.get('vat_id', '')
         taxvat = order_dict.get('customer_taxvat', '') or cust_dict.get('taxvat', '')
-        clean_vat = "".join(c for c in str(vat_id) if c.isalnum()).upper()
-        clean_tax = "".join(c for c in str(taxvat) if c.isalnum()).upper()
+        clean_vat = only_alnum_upper(vat_id)
+        clean_tax = only_alnum_upper(taxvat)
 
         if len(clean_vat) == 14 and clean_tax and clean_tax != clean_vat:
-            if clean_tax in ['ISENTO', 'ISENTA']:
+            ie_norm, ind_ie = normalize_ie(clean_tax)
+            if ind_ie == 2:
                 return 'ISENTO'
-            if 8 <= len(clean_tax) <= 14:
-                return clean_tax
+            if ind_ie == 1 and ie_norm and 8 <= len(ie_norm) <= 14:
+                return ie_norm
         elif len(clean_tax) == 14 and clean_vat and clean_vat != clean_tax:
-            if clean_vat in ['ISENTO', 'ISENTA']:
+            ie_norm, ind_ie = normalize_ie(clean_vat)
+            if ind_ie == 2:
                 return 'ISENTO'
-            if 8 <= len(clean_vat) <= 14:
-                return clean_vat
+            if ind_ie == 1 and ie_norm and 8 <= len(ie_norm) <= 14:
+                return ie_norm
 
         return None
 
@@ -1150,12 +1145,13 @@ class MagentoService:
                 logger.warning(f"Não foi possível consultar SEFAZ para CNPJ {clean_doc} ({uf}): {e}")
 
         # 3. Lógica para definição do Indicador de IE e Inscrição Estadual
-        if ie_extraida and ie_extraida.upper() in ['ISENTO', 'ISENTA']:
+        ie_norm, ind_ie_val = normalize_ie(ie_extraida)
+        if ind_ie_val == 2:
             indicador_ie = CadastroIndicadorIEEnum.isento
             inscricao_estadual = "ISENTO"
-        elif ie_extraida and (sefaz_data is None or sefaz_data.get('habilitado', True)):
+        elif ind_ie_val == 1 and ie_norm and (sefaz_data is None or sefaz_data.get('habilitado', True)):
             indicador_ie = CadastroIndicadorIEEnum.contribuinte_icms
-            inscricao_estadual = ie_extraida
+            inscricao_estadual = ie_norm
         else:
             indicador_ie = CadastroIndicadorIEEnum.nao_contribuinte
             inscricao_estadual = None
@@ -1222,22 +1218,22 @@ class MagentoService:
         novo_cliente = models.Cadastro(
             id_empresa=self.id_empresa,
             cpf_cnpj=clean_doc_create,
-            nome_razao=nome_razao,
-            fantasia=fantasia,
+            nome_razao=sanitize_sefaz_text(nome_razao),
+            fantasia=sanitize_sefaz_text(fantasia) if fantasia else None,
             tipo_cadastro=CadastroTipoCadastroEnum.cliente,
             tipo_pessoa=CadastroTipoPessoaEnum.juridica if len(clean_doc_create) > 11 else CadastroTipoPessoaEnum.fisica,
             indicador_ie=indicador_ie,
             inscricao_estadual=inscricao_estadual,
-            email=email,
-            telefone="".join(filter(str.isdigit, str(billing.get('telephone') or '')))[:20],
-            cep="".join(filter(str.isdigit, str(billing.get('postcode') or '')))[:9],
+            email=sanitize_sefaz_text(email) if email else None,
+            telefone=only_digits(billing.get('telephone'), max_len=20),
+            cep=only_digits(billing.get('postcode'), max_len=9),
             estado=billing.get('region_code') or (billing.get('region', {}).get('region_code') if isinstance(billing.get('region'), dict) else None),
-            cidade=billing.get('city'),
+            cidade=sanitize_sefaz_text(billing.get('city')) if billing.get('city') else None,
             cidade_ibge=cidade_ibge,
-            logradouro=rua,
-            numero=numero,
-            complemento=complemento,
-            bairro=bairro,
+            logradouro=sanitize_sefaz_text(rua) if rua else None,
+            numero=sanitize_sefaz_text(numero) if numero else None,
+            complemento=sanitize_sefaz_text(complemento) if complemento else None,
+            bairro=sanitize_sefaz_text(bairro) if bairro else None,
             situacao=True
         )
         self.db.add(novo_cliente)

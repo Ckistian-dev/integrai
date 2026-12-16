@@ -21,11 +21,20 @@ from app.api.v1.endpoints.intelipost import start_intelipost_sync_scheduler
 from app.api.v1.endpoints.shopee import start_shopee_sync_scheduler
 from app.core.logger import init_logging, log_error, log_info
 from app.core.error_codes import SystemErrorCode, LogStatus
+from app.fiscal.exceptions import FiscalValidationError
 
 # Inicializa o subsistema de logs estruturados e rotação diária
 init_logging()
 
 app = FastAPI(title="ERP IntegraAI API")
+
+
+@app.exception_handler(FiscalValidationError)
+async def fiscal_validation_exception_handler(request: Request, exc: FiscalValidationError):
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={"detail": exc.message, "field": exc.field, "tag": exc.tag},
+    )
 
 # Obtém as origens do .env (separadas por vírgula) ou usa padrão local
 origins_str = os.getenv("BACKEND_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")

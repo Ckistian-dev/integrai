@@ -23,6 +23,7 @@ from app.core.service.importacao_parser import (
     parse_duimp_payload,
 )
 from app.core.service.nfe_service import NFeService
+from app.fiscal.sanitizer import only_digits, sanitize_sefaz_field, sanitize_sefaz_text
 
 QUANT_2 = Decimal("0.01")
 QUANT_4 = Decimal("0.0001")
@@ -311,10 +312,14 @@ class ImportacaoService:
                     n_adicao=it.nAdicao,
                     n_seq_adic=it.nSeqAdic,
                     id_produto=id_prod,
-                    codigo_fabricante=it.codigo_fabricante or it.codigo_produto,
-                    descricao=(it.descricao or "")[:255],
-                    ncm=it.ncm,
-                    unidade=it.unidade or "UN",
+                    codigo_fabricante=(
+                        sanitize_sefaz_field(it.codigo_fabricante or it.codigo_produto, "cFabricante")
+                        if (it.codigo_fabricante or it.codigo_produto)
+                        else None
+                    ),
+                    descricao=sanitize_sefaz_text(it.descricao, max_len=255),
+                    ncm=only_digits(it.ncm, max_len=10),
+                    unidade=sanitize_sefaz_field(it.unidade or "UN", "uCom"),
                     quantidade=it.quantidade,
                     peso_liquido=it.peso_liquido,
                     valor_unitario_moeda=it.valor_unitario_moeda,
@@ -322,7 +327,7 @@ class ImportacaoService:
             )
 
         codigo_exp = next(
-            (ad.codigo_exportador for ad in parsed.adicoes if ad.codigo_exportador),
+            (sanitize_sefaz_field(ad.codigo_exportador, "cExportador") for ad in parsed.adicoes if ad.codigo_exportador),
             None,
         )
         mod_enum = models.ModalidadeImportacaoEnum(parsed.modalidade)
@@ -338,9 +343,13 @@ class ImportacaoService:
                     detail="Processo não pode ser sobrescrito após emissão/cancelamento.",
                 )
             proc.modalidade = mod_enum
-            proc.numero_di = parsed.numero_documento
+            proc.numero_di = sanitize_sefaz_text(parsed.numero_documento, max_len=50)
             proc.data_registro = parsed.data_registro
-            proc.local_desembaraco = parsed.local_desembaraco
+            proc.local_desembaraco = (
+                sanitize_sefaz_field(parsed.local_desembaraco, "xLocDesemb")
+                if parsed.local_desembaraco
+                else None
+            )
             proc.uf_desembaraco = parsed.uf_desembaraco
             proc.via_transporte = parsed.via_transporte
             proc.moeda = parsed.moeda or proc.moeda or "USD"

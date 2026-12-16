@@ -2,7 +2,6 @@ import requests
 import logging
 import json
 import re
-import unicodedata
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
@@ -28,6 +27,7 @@ from app.core.service.cadastro_utils import (
     find_cadastro_by_cpf_cnpj,
     uppercase_cadastro_names,
 )
+from app.fiscal.sanitizer import only_digits, strip_accents
 
 logger = logging.getLogger(__name__)
 
@@ -440,8 +440,7 @@ class TiktokService:
         raw = str(state_val).strip()
         if not raw:
             return None
-        nfkd = unicodedata.normalize("NFKD", raw)
-        ascii_upper = "".join(c for c in nfkd if not unicodedata.combining(c)).upper().strip()
+        ascii_upper = strip_accents(raw).upper().strip()
         ascii_upper = re.sub(r"\s+", " ", ascii_upper)
         if ascii_upper.startswith("BR-") or ascii_upper.startswith("BR "):
             candidate = ascii_upper[3:].strip()
@@ -522,7 +521,7 @@ class TiktokService:
 
     @classmethod
     def _lookup_viacep(cls, cep_digits: str) -> dict | None:
-        clean_cep = "".join(filter(str.isdigit, str(cep_digits or "")))
+        clean_cep = only_digits(cep_digits)
         if len(clean_cep) != 8:
             return None
         try:
@@ -567,8 +566,7 @@ class TiktokService:
             return ""
         s = str(text).strip()
         s = re.sub(r"(\d)-(\d)", r"\1\2", s)
-        nfkd = unicodedata.normalize("NFKD", s)
-        no_accents = "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+        no_accents = strip_accents(s).lower()
         cleaned = re.sub(r"[^a-z0-9]+", " ", no_accents)
         return re.sub(r"\s+", " ", cleaned).strip()
 
@@ -651,8 +649,7 @@ class TiktokService:
         if not method_str or not str(method_str).strip():
             return FiscalPagamentoEnum.outros, "Outros"
         raw = str(method_str).strip()
-        nfkd = unicodedata.normalize("NFKD", raw)
-        m_norm = "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
+        m_norm = strip_accents(raw).upper()
         if "PIX" in m_norm:
             return FiscalPagamentoEnum.pix, "PIX"
         if "CREDIT" in m_norm or "CREDITO" in m_norm or "CCDC" in m_norm:

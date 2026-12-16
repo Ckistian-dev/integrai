@@ -27,6 +27,7 @@ from app.core.service.cadastro_utils import (
     find_cadastro_by_cpf_cnpj,
     uppercase_cadastro_names,
 )
+from app.fiscal.sanitizer import strip_accents
 
 logger = logging.getLogger(__name__)
 
@@ -570,9 +571,7 @@ class ShopeeService:
             'RIO GRANDE DO SUL': 'RS', 'RONDONIA': 'RO', 'RORAIMA': 'RR', 'SANTA CATARINA': 'SC',
             'SAO PAULO': 'SP', 'SERGIPE': 'SE', 'TOCANTINS': 'TO'
         }
-        import unicodedata
-        nfkd = unicodedata.normalize('NFKD', state_clean)
-        state_ascii = "".join([c for c in nfkd if not unicodedata.combining(c)])
+        state_ascii = strip_accents(state_clean)
         return uf_map.get(state_ascii, state_clean[:2])
 
     def get_escrow_detail(self, order_sn: str) -> Optional[Dict[str, Any]]:
@@ -2021,13 +2020,10 @@ class ShopeeService:
         4. Consulta detalhes atualizados via GET /api/v2/order/get_order_detail.
         5. Atualiza os campos locais (shopee_order_status, shopee_tracking_number, shopee_shipping_carrier, data_despacho, data_entrega).
         """
-        import unicodedata
-        
         def normalize_str(val):
             if not val:
                 return ""
-            val_str = str(val).strip().lower()
-            return ''.join(c for c in unicodedata.normalize('NFD', val_str) if unicodedata.category(c) != 'Mn')
+            return strip_accents(str(val).strip().lower())
 
         order_sn = getattr(pedido, 'shopee_order_sn', None)
         if not order_sn and pedido.observacao:
