@@ -7,17 +7,33 @@ import base64
 import tempfile
 import hashlib
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import logging
 from decimal import Decimal
 
 
-# Constante global para o fuso horário de Brasília
-TZ_BR = timezone(timedelta(hours=-3))
 from typing import Tuple, Optional, Dict, Any, List
 import time # Importar para usar time.sleep()
 from lxml import etree
 from app.core.security_guard import safe_xml_fromstring
+from app.fiscal.exceptions import FiscalValidationError
+from app.fiscal.sanitizer import (
+    TZ_BR,
+    format_cpf_cnpj,
+    format_sefaz_datetime,
+    normalize_email_nfe,
+    normalize_fone,
+    normalize_gtin,
+    normalize_id_estrangeiro,
+    normalize_ie,
+    normalize_placa,
+    only_alnum_upper,
+    only_digits,
+    quantize_decimal_str,
+    sanitize_sefaz_field,
+    sanitize_sefaz_text,
+)
+from app.fiscal.xsd_validator import validate_pre_sign, validate_signed
 
 from fastapi import HTTPException
 from sqlalchemy import or_
@@ -32,7 +48,7 @@ from pynfe.entidades.evento import EventoCancelarNota, EventoCartaCorrecao
 from pynfe.entidades.fonte_dados import _fonte_dados
 from pynfe.processamento.serializacao import SerializacaoXML
 from pynfe.processamento.assinatura import AssinaturaA1
-from pynfe.utils.flags import CODIGO_BRASIL
+from pynfe.utils.flags import CODIGO_BRASIL, CODIGOS_ESTADOS
 
 from app.core.config import settings
 from app.core.service.meli_service import MeliService
@@ -118,11 +134,7 @@ def debug_xml_erro_schema(xml_input, erro_msg: str):
 def log_xml_pretty(xml_content, level="ERROR"):
     """Formata e loga o XML de forma legível"""
     try:
-        if isinstance(xml_content, str):
-            xml_content = xml_content.encode('utf-8')
-            
-        parser = etree.XMLParser(remove_blank_text=True)
-        elem = etree.fromstring(xml_content, parser=parser)
+        elem = safe_xml_fromstring(xml_content)
         xml_pretty = etree.tostring(elem, pretty_print=True, encoding='unicode')
         
         msg = f"\n--- XML COMPLETO ({level}) ---\n{xml_pretty}\n-----------------------------"
@@ -222,7 +234,7 @@ class NFeService:
                 logger.warning(f"SEFAZ ConsultaCadastro retornou status {resp.status_code} para {clean_doc} na UF {uf}")
                 return None
                 
-            root = etree.fromstring(resp.content)
+            root = safe_xml_fromstring(resp.content)
             ns = {'nfe': 'http://www.portalfiscal.inf.br/nfe'}
             
             cStat_list = root.xpath('//nfe:cStat/text() | //cStat/text()', namespaces=ns)
@@ -282,43 +294,116 @@ class NFeService:
                     pass
 
     def _limpar_formatacao(self, valor: str) -> str:
-        if not valor:
-            return ""
-        return "".join(c for c in str(valor) if c.isalnum()).upper()
+        return only_alnum_upper(valor)
 
     def _limpar_texto(self, valor: str, max_len: int = None) -> str:
-        if not valor:
-            return ""
-        
-        # Converte para string
-        valor = str(valor)
-        
-        # Normalização de pontuações comuns fora do range latin1/ASCII
-        valor = valor.replace("–", "-").replace("—", "-")
-        valor = valor.replace("“", '"').replace("”", '"')
-        valor = valor.replace("‘", "'").replace("’", "'")
-        
-        # Filtra mantendo apenas caracteres no range da SEFAZ (espaço a ÿ)
-        valor_filtrado = "".join(c for c in valor if "\x20" <= c <= "\xff")
-        
-        # Substitui múltiplos espaços (inclusive quebras de linha/abas) por um único espaço e limpa as pontas
-        cleaned = re.sub(r'\s+', ' ', valor_filtrado).strip()
-        
-        if max_len is not None:
-            cleaned = cleaned[:max_len].strip()
-            
-        return cleaned
+        return sanitize_sefaz_text(valor, max_len=max_len)
 
     def _to_decimal(self, val) -> Decimal:
-        if val is None:
-            return Decimal('0.00')
-        val_str = str(val).strip().replace(',', '.')
-        if not val_str or val_str == 'None':
-            return Decimal('0.00')
-        try:
-            return Decimal(val_str)
-        except:
-            return Decimal('0.00')
+        return safe_decimal(val, "0.00")
+
+    def _raise_fiscal_http_error(
+        self,
+        method_name: str,
+        exc: FiscalValidationError,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        log_error(
+            "NFE",
+            "nfe_service",
+            method_name,
+            NfeErrorCode.SCHEMA_VALIDATION,
+            exc.message,
+            exc=exc,
+            context={**(context or {}), "field": exc.field, "tag": exc.tag},
+        )
+        raise HTTPException(status_code=400, detail=exc.message)
+
+    @staticmethod
+    def _calc_chave_dv_alnum(key43: str) -> str:
+        weights = [2, 3, 4, 5, 6, 7, 8, 9]
+        total = 0
+        for idx, ch in enumerate(reversed(key43)):
+            total += (ord(ch) - 48) * weights[idx % len(weights)]
+        remainder = total % 11
+        return "0" if remainder in (0, 1) else str(11 - remainder)
+
+    def _restore_alphanumeric_cnpjs_nfe(
+        self,
+        root: etree._Element,
+        *,
+        emit_cnpj: str,
+        dest_cnpj: Optional[str] = None,
+        transp_cnpj: Optional[str] = None,
+    ) -> None:
+        ns_uri = "http://www.portalfiscal.inf.br/nfe"
+        ns_nfe = {"ns": ns_uri}
+
+        def _ensure_cnpj_tag(parent_nodes, cnpj_val: Optional[str]) -> None:
+            if not cnpj_val or len(cnpj_val) != 14:
+                return
+            for parent in parent_nodes:
+                cnpj_nodes = parent.xpath("./ns:CNPJ", namespaces=ns_nfe)
+                if cnpj_nodes:
+                    cnpj_nodes[0].text = cnpj_val
+                    continue
+                cpf_nodes = parent.xpath("./ns:CPF", namespaces=ns_nfe)
+                if cpf_nodes:
+                    cpf_nodes[0].tag = f"{{{ns_uri}}}CNPJ"
+                    cpf_nodes[0].text = cnpj_val
+
+        if emit_cnpj and len(emit_cnpj) == 14:
+            _ensure_cnpj_tag(root.xpath(".//ns:emit", namespaces=ns_nfe), emit_cnpj)
+            if not emit_cnpj.isdigit():
+                inf_nfe_nodes = root.xpath(".//ns:infNFe", namespaces=ns_nfe)
+                if inf_nfe_nodes:
+                    inf_nfe = inf_nfe_nodes[0]
+                    cur_id = inf_nfe.get("Id") or ""
+                    if cur_id.startswith("NFe") and len(cur_id) == 47:
+                        # NFe + cUF(2) + AAMM(4) + CNPJ(14) + mod(2) + serie(3) + nNF(9) + tpEmis(1) + cNF(8) + cDV(1)
+                        key43 = cur_id[3:9] + emit_cnpj + cur_id[23:46]
+                        new_dv = self._calc_chave_dv_alnum(key43)
+                        inf_nfe.set("Id", f"NFe{key43}{new_dv}")
+                        for cdv_node in root.xpath(".//ns:ide/ns:cDV", namespaces=ns_nfe):
+                            cdv_node.text = new_dv
+
+        _ensure_cnpj_tag(root.xpath(".//ns:dest", namespaces=ns_nfe), dest_cnpj)
+        _ensure_cnpj_tag(root.xpath(".//ns:transp/ns:transporta", namespaces=ns_nfe), transp_cnpj)
+
+    @staticmethod
+    def _fix_event_xml_after_serialize(
+        xml_evento: etree._Element,
+        cnpj_clean: str,
+        dh_evento: datetime,
+    ) -> etree._Element:
+        ns_uri = "http://www.portalfiscal.inf.br/nfe"
+
+        def _rebuild_ns(node: etree._Element) -> etree._Element:
+            local_name = etree.QName(node).localname
+            new_node = etree.Element(f"{{{ns_uri}}}{local_name}", nsmap={None: ns_uri})
+            for k, v in node.attrib.items():
+                if "xmlns" not in k:
+                    new_node.set(k, v)
+            new_node.text = node.text
+            new_node.tail = node.tail
+            for child in node:
+                new_node.append(_rebuild_ns(child))
+            return new_node
+
+        xml_evento = _rebuild_ns(xml_evento)
+        if cnpj_clean and len(cnpj_clean) == 14:
+            for inf_evt in xml_evento.xpath(".//*[local-name()='infEvento']"):
+                cpf_nodes = inf_evt.xpath("./*[local-name()='CPF']")
+                if cpf_nodes:
+                    cpf_nodes[0].tag = f"{{{ns_uri}}}CNPJ"
+                    cpf_nodes[0].text = cnpj_clean
+                else:
+                    for cnpj_node in inf_evt.xpath("./*[local-name()='CNPJ']"):
+                        cnpj_node.text = cnpj_clean
+        dh_str = format_sefaz_datetime(dh_evento, TZ_BR)
+        for dh_node in xml_evento.xpath(".//*[local-name()='dhEvento']"):
+            dh_node.text = dh_str
+        return xml_evento
 
     def _gerar_danfe(self, xml_nfe, nProt: str, dhRecbto: str, chNFe: str, c=None, is_cancelada: bool = False) -> str:
         """
@@ -338,7 +423,7 @@ class NFeService:
             FONT_BOLD = "Helvetica-Bold"
             
             if isinstance(xml_nfe, (str, bytes)):
-                xml_nfe = etree.fromstring(xml_nfe)
+                xml_nfe = safe_xml_fromstring(xml_nfe)
 
             save_pdf = False
             if c is None:
@@ -378,10 +463,7 @@ class NFeService:
                     return ""
             
             def format_doc(value):
-                v = str(value)
-                if len(v) == 14: return f"{v[:2]}.{v[2:5]}.{v[5:8]}/{v[8:12]}-{v[12:]}"
-                if len(v) == 11: return f"{v[:3]}.{v[3:6]}.{v[6:9]}-{v[9:]}"
-                return v
+                return format_cpf_cnpj(value)
 
             def format_protocolo(n_prot, dh_recbto):
                 try:
@@ -1443,7 +1525,7 @@ class NFeService:
             FONT_BOLD = "Helvetica-Bold"
 
             if isinstance(xml_nfe, (str, bytes)):
-                xml_nfe = etree.fromstring(xml_nfe)
+                xml_nfe = safe_xml_fromstring(xml_nfe)
 
             ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
 
@@ -1466,10 +1548,7 @@ class NFeService:
                     return ""
 
             def format_doc(value):
-                v = str(value or "")
-                if len(v) == 14: return f"{v[:2]}.{v[2:5]}.{v[5:8]}/{v[8:12]}-{v[12:]}"
-                if len(v) == 11: return f"{v[:3]}.{v[3:6]}.{v[6:9]}-{v[9:]}"
-                return v
+                return format_cpf_cnpj(value)
 
             def format_protocolo(n_prot, dh_recbto):
                 try:
@@ -2292,30 +2371,36 @@ class NFeService:
                 if ambiente_homologacao
                 else cli_db.nome_razao
             )
-            razao_social_clean = self._limpar_texto(razao_social_cli, max_len=60)
+            razao_social_clean = sanitize_sefaz_field(razao_social_cli, "xNome")
+            dest_email_clean = normalize_email_nfe(
+                getattr(cli_db, 'email', None),
+                min_len=1,
+                max_len=60,
+                field_label="E-mail do destinatário",
+            )
+            dest_cnpj_for_xml = None
 
             if is_ex_dest:
                 ind_ie = 9
                 ie_clean = None
-                id_estrangeiro_clean = self._limpar_texto(
-                    getattr(cli_db, 'id_estrangeiro', None) or cli_db.cpf_cnpj or '',
-                    max_len=20
+                id_estrangeiro_clean = normalize_id_estrangeiro(
+                    getattr(cli_db, 'id_estrangeiro', None) or cli_db.cpf_cnpj or ''
                 )
-                codigo_pais_clean = self._limpar_formatacao(getattr(cli_db, 'codigo_pais', None) or '')
-                pais_nome_clean = self._limpar_texto(getattr(cli_db, 'pais', None) or '', max_len=60)
+                codigo_pais_clean = only_digits(getattr(cli_db, 'codigo_pais', None) or '', max_len=4)
+                pais_nome_clean = sanitize_sefaz_field(getattr(cli_db, 'pais', None) or '', "xPais")
                 if codigo_pais_clean and not pais_nome_clean:
                     try:
                         from pynfe.utils import obter_pais_por_codigo
-                        pais_nome_clean = self._limpar_texto(obter_pais_por_codigo(codigo_pais_clean) or '', max_len=60)
+                        pais_nome_clean = sanitize_sefaz_field(obter_pais_por_codigo(codigo_pais_clean) or '', "xPais")
                     except Exception:
                         pais_nome_clean = ''
 
-                logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
-                numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero or 'S/N')
-                complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
-                bairro_clean = self._limpar_texto(pedido.endereco_bairro or cli_db.bairro or 'EXTERIOR')
-                municipio_clean = self._limpar_texto(pedido.endereco_cidade or cli_db.cidade or 'EXTERIOR')
-                telefone_clean = self._limpar_formatacao(cli_db.telefone or cli_db.celular)
+                logradouro_clean = sanitize_sefaz_field(pedido.endereco_logradouro or cli_db.logradouro, "xLgr")
+                numero_clean = sanitize_sefaz_field(pedido.endereco_numero or cli_db.numero or 'S/N', "nro")
+                complemento_clean = sanitize_sefaz_field(pedido.endereco_complemento or cli_db.complemento or '', "xCpl") or None
+                bairro_clean = sanitize_sefaz_field(pedido.endereco_bairro or cli_db.bairro or 'EXTERIOR', "xBairro")
+                municipio_clean = sanitize_sefaz_field(pedido.endereco_cidade or cli_db.cidade or 'EXTERIOR', "xMun")
+                telefone_clean = normalize_fone(cli_db.telefone or cli_db.celular)
 
                 erros_cliente = []
                 if not razao_social_clean:
@@ -2343,7 +2428,7 @@ class NFeService:
                     'cPais': codigo_pais_clean,
                     'xPais': pais_nome_clean or 'EXTERIOR',
                     'fone': telefone_clean,
-                    'email': self._limpar_texto(cli_db.email or ''),
+                    'email': dest_email_clean,
                 }
 
                 # Passa placeholders nacionais seguros para evitar ValueError no PyNFE SerializacaoXML;
@@ -2351,7 +2436,7 @@ class NFeService:
                 cliente = Cliente(
                     razao_social=razao_social_clean,
                     tipo_documento='CNPJ',
-                    email=ex_dest_data['email'],
+                    email=dest_email_clean or '',
                     numero_documento='00000000000000',
                     indicador_ie=9,
                     inscricao_estadual='',
@@ -2359,19 +2444,21 @@ class NFeService:
                     endereco_numero=numero_clean,
                     endereco_complemento=complemento_clean,
                     endereco_bairro=bairro_clean,
-                    endereco_municipio=self._limpar_texto(self.empresa.cidade or 'CURITIBA'),
+                    endereco_municipio=sanitize_sefaz_field(self.empresa.cidade or 'CURITIBA', "xMun"),
                     endereco_uf=uf_empresa,
                     endereco_cep='80000000',
                     endereco_pais=CODIGO_BRASIL,
-                    endereco_telefone=telefone_clean
+                    endereco_telefone=telefone_clean or ''
                 )
             else:
-                tipo_doc = 'CPF' if len(self._limpar_formatacao(cli_db.cpf_cnpj)) == 11 else 'CNPJ'
-                
+                dest_doc_clean = only_alnum_upper(cli_db.cpf_cnpj, max_len=14)
+                tipo_doc = 'CPF' if (len(dest_doc_clean) == 11 and dest_doc_clean.isdigit()) else 'CNPJ'
+                if tipo_doc == 'CNPJ' and len(dest_doc_clean) == 14:
+                    dest_cnpj_for_xml = dest_doc_clean
+
                 # Lógica para indicador IE e Inscrição Estadual
-                raw_ie = str(cli_db.inscricao_estadual or '').strip()
-                ie_clean = self._limpar_formatacao(raw_ie)
-                
+                ie_norm, ie_ind_inferred = normalize_ie(cli_db.inscricao_estadual)
+
                 ind_ie = 9 # Default: Não contribuinte
                 if cli_db.indicador_ie:
                     try:
@@ -2382,24 +2469,28 @@ class NFeService:
 
                 # Ajustes inteligentes:
                 # 1. Se no cadastro a IE for 'ISENTO' / 'ISENTA' ou ind_ie for 2
-                if raw_ie.upper() in ['ISENTO', 'ISENTA'] or ind_ie == 2:
+                if ie_ind_inferred == 2 or ind_ie == 2:
                     ind_ie = 2
                     ie_clean = None
+                elif ie_ind_inferred == 9:
+                    ind_ie = 9
+                    ie_clean = None
                 # 2. Se houver dígitos de IE preenchidos no cadastro, força ind_ie = 1 (Contribuinte ICMS)
-                elif ie_clean:
+                elif ie_norm:
                     ind_ie = 1
+                    ie_clean = ie_norm
                 else:
                     ie_clean = None
 
                 # --- PRÉ-VALIDAÇÃO E SANITIZAÇÃO DO CLIENTE (DESTINATÁRIO) ---
-                logradouro_clean = self._limpar_texto(pedido.endereco_logradouro or cli_db.logradouro)
-                numero_clean = self._limpar_texto(pedido.endereco_numero or cli_db.numero)
-                complemento_clean = self._limpar_texto(pedido.endereco_complemento or cli_db.complemento or '', max_len=60) or None
-                bairro_clean = self._limpar_texto(pedido.endereco_bairro or cli_db.bairro)
-                municipio_clean = self._limpar_texto(pedido.endereco_cidade or cli_db.cidade)
-                cep_clean = self._limpar_formatacao(pedido.endereco_cep or cli_db.cep)
-                telefone_clean = self._limpar_formatacao(cli_db.telefone or cli_db.celular)
-                
+                logradouro_clean = sanitize_sefaz_field(pedido.endereco_logradouro or cli_db.logradouro, "xLgr")
+                numero_clean = sanitize_sefaz_field(pedido.endereco_numero or cli_db.numero, "nro")
+                complemento_clean = sanitize_sefaz_field(pedido.endereco_complemento or cli_db.complemento or '', "xCpl") or None
+                bairro_clean = sanitize_sefaz_field(pedido.endereco_bairro or cli_db.bairro, "xBairro")
+                municipio_clean = sanitize_sefaz_field(pedido.endereco_cidade or cli_db.cidade, "xMun")
+                cep_clean = only_digits(pedido.endereco_cep or cli_db.cep, max_len=8)
+                telefone_clean = normalize_fone(cli_db.telefone or cli_db.celular)
+
                 erros_cliente = []
                 if not razao_social_clean:
                     erros_cliente.append("Nome/Razão Social")
@@ -2417,7 +2508,7 @@ class NFeService:
                     erros_cliente.append("CEP válido (8 dígitos)")
                 if ind_ie == 1 and not ie_clean:
                     erros_cliente.append("Inscrição Estadual (IE) válida para destinatário Contribuinte do ICMS")
-                    
+
                 if erros_cliente:
                     raise HTTPException(
                         status_code=400,
@@ -2427,8 +2518,8 @@ class NFeService:
                 cliente = Cliente(
                     razao_social=razao_social_clean,
                     tipo_documento=tipo_doc,
-                    email=self._limpar_texto(cli_db.email or ''),
-                    numero_documento=self._limpar_formatacao(cli_db.cpf_cnpj),
+                    email=dest_email_clean or '',
+                    numero_documento=dest_doc_clean,
                     indicador_ie=ind_ie,
                     inscricao_estadual=ie_clean or '',
                     endereco_logradouro=logradouro_clean,
@@ -2439,7 +2530,7 @@ class NFeService:
                     endereco_uf=uf_cliente,
                     endereco_cep=cep_clean,
                     endereco_pais=CODIGO_BRASIL,
-                    endereco_telefone=telefone_clean
+                    endereco_telefone=telefone_clean or ''
                 )
 
             # --- NOTA FISCAL (CABEÇALHO) ---
@@ -2573,11 +2664,12 @@ class NFeService:
 
             # Se encontrou uma regra e ela tem descrição, usa ela!
             if regra_para_header and regra_para_header.descricao:
-                # Remove acentos e caracteres especiais para não quebrar o XML
-                desc_limpa = unicodedata.normalize('NFKD', regra_para_header.descricao).encode('ASCII', 'ignore').decode('ASCII')
-                
-                # Joga para maiúsculo e limita a 60 caracteres (Limite SEFAZ)
-                nat_op = self._limpar_texto(desc_limpa.upper(), max_len=60)
+                nat_op = sanitize_sefaz_text(
+                    regra_para_header.descricao,
+                    max_len=60,
+                    min_len=1,
+                    strip_accents=True,
+                ).upper()
             # --------------------------------------------------------
 
             # --- EMITENTE ---
@@ -2590,18 +2682,22 @@ class NFeService:
                 models.EmpresaCRTEnum.lucro_real: '3'
             }
             crt_val = crt_map.get(self.empresa.crt, '1')
-            
+
             # --- PRÉ-VALIDAÇÃO E SANITIZAÇÃO DO EMITENTE (EMPRESA) ---
-            emp_razao_clean = self._limpar_texto(self.empresa.razao)
-            emp_fantasia_clean = self._limpar_texto(self.empresa.fantasia or self.empresa.razao)
-            emp_logradouro_clean = self._limpar_texto(self.empresa.logradouro)
-            emp_numero_clean = self._limpar_texto(self.empresa.numero)
-            emp_bairro_clean = self._limpar_texto(self.empresa.bairro)
-            emp_municipio_clean = self._limpar_texto(self.empresa.cidade)
-            emp_cep_clean = self._limpar_formatacao(self.empresa.cep)
-            emp_cnpj_clean = self._limpar_formatacao(self.empresa.cnpj)
-            emp_ie_clean = self._limpar_formatacao(self.empresa.inscricao_estadual)
-            
+            emp_razao_clean = sanitize_sefaz_field(self.empresa.razao, "xNome")
+            emp_fantasia_clean = sanitize_sefaz_field(self.empresa.fantasia or self.empresa.razao, "xFant")
+            emp_logradouro_clean = sanitize_sefaz_field(self.empresa.logradouro, "xLgr")
+            emp_numero_clean = sanitize_sefaz_field(self.empresa.numero, "nro")
+            emp_bairro_clean = sanitize_sefaz_field(self.empresa.bairro, "xBairro")
+            emp_municipio_clean = sanitize_sefaz_field(self.empresa.cidade, "xMun")
+            emp_cep_clean = only_digits(self.empresa.cep, max_len=8)
+            emp_cnpj_clean = only_alnum_upper(self.empresa.cnpj, max_len=14)
+            emp_ie_clean = only_alnum_upper(self.empresa.inscricao_estadual, max_len=14)
+            emp_im_clean = sanitize_sefaz_field(only_alnum_upper(self.empresa.inscricao_municipal), "IM")
+            emp_cnae_clean = only_digits(self.empresa.cnae, max_len=7)
+            emp_fone_clean = normalize_fone(self.empresa.telefone) or ''
+            emp_ibge_clean = only_digits(self.empresa.cidade_ibge, max_len=7)
+
             erros_emitente = []
             if not emp_razao_clean:
                 erros_emitente.append("Razão Social")
@@ -2619,7 +2715,7 @@ class NFeService:
                 erros_emitente.append("Município/Cidade")
             if not emp_cep_clean or len(emp_cep_clean) != 8:
                 erros_emitente.append("CEP válido (8 dígitos)")
-                
+
             if erros_emitente:
                 raise HTTPException(
                     status_code=400,
@@ -2632,8 +2728,8 @@ class NFeService:
                 cnpj=emp_cnpj_clean,
                 codigo_de_regime_tributario=crt_val,
                 inscricao_estadual=emp_ie_clean,
-                inscricao_municipal=self._limpar_formatacao(self.empresa.inscricao_municipal),
-                cnae_fiscal=self._limpar_formatacao(self.empresa.cnae),
+                inscricao_municipal=emp_im_clean,
+                cnae_fiscal=emp_cnae_clean,
                 endereco_logradouro=emp_logradouro_clean,
                 endereco_numero=emp_numero_clean,
                 endereco_bairro=emp_bairro_clean,
@@ -2642,7 +2738,7 @@ class NFeService:
                 endereco_cep=emp_cep_clean,
                 endereco_pais=CODIGO_BRASIL,
                 inscricao_estadual_subst_tributaria=iest_especifico,
-                endereco_telefone=self._limpar_formatacao(self.empresa.telefone)
+                endereco_telefone=emp_fone_clean
             )
 
             # Lógica de Destino (idDest)
@@ -2660,14 +2756,15 @@ class NFeService:
                 ind_pres = pedido.indicador_presenca.value if hasattr(pedido.indicador_presenca, 'value') else pedido.indicador_presenca
 
             # Define Timezone BR
-            fuso_br = timezone(timedelta(hours=-3))
-            agora_br = datetime.now(fuso_br)
+            agora_br = datetime.now(TZ_BR)
+            nat_op_clean = sanitize_sefaz_field(nat_op, "natOp")
+            inf_cpl_clean = sanitize_sefaz_field(pedido.observacoes_nf or '', "infCpl")
 
             nota_fiscal = NotaFiscal(
                 emitente=emitente,
                 cliente=cliente,
                 uf=uf_empresa,
-                natureza_operacao=self._limpar_texto(nat_op),
+                natureza_operacao=nat_op_clean,
                 # REMOVIDO: forma_pagamento e tipo_pagamento (Deprecated na NFe 4.0)
                 # forma_pagamento=ind_pag, 
                 # tipo_pagamento=t_pag,
@@ -2677,38 +2774,39 @@ class NFeService:
                 data_emissao=agora_br,
                 data_saida_entrada=agora_br,
                 tipo_documento=tp_nf, # 1=Saída, 0=Entrada
-                municipio=self._limpar_formatacao(self.empresa.cidade_ibge), # Sanitização do IBGE (7 dígitos)
-                municipio_fato_gerador_ibs=self._limpar_formatacao(self.empresa.cidade_ibge),
+                municipio=emp_ibge_clean, # Sanitização do IBGE (7 dígitos)
+                municipio_fato_gerador_ibs=emp_ibge_clean,
                 tipo_impressao_danfe=1,
                 forma_emissao='1', # Normal
                 cliente_final=1,   # Consumidor Final (Simplificado)
-                indicador_destino=ind_destino, 
+                indicador_destino=ind_destino,
                 indicador_presencial=ind_pres, # Dinâmico via Pedido
                 finalidade_emissao=fin_nfe, # 1=Normal, 4=Devolução
                 processo_emissao=0,
                 transporte_modalidade_frete=mod_frete,
                 informacoes_adicionais_interesse_fisco='',
-                informacoes_complementares_interesse_contribuinte=self._limpar_texto(pedido.observacoes_nf or '')
+                informacoes_complementares_interesse_contribuinte=inf_cpl_clean
             )
             nota_fiscal.informacoes_complementares = nota_fiscal.informacoes_complementares_interesse_contribuinte
 
             # --- TRANSPORTADORA ---
+            transp_cnpj_for_xml = None
             if pedido.transportadora:
                 transp_db = pedido.transportadora
-                
+
                 # --- PRÉ-VALIDAÇÃO E SANITIZAÇÃO DA TRANSPORTADORA ---
-                transp_razao_clean = self._limpar_texto(transp_db.nome_razao, max_len=60)
-                transp_cnpj_cpf_clean = self._limpar_formatacao(transp_db.cpf_cnpj)
-                transp_logradouro_clean = self._limpar_texto(transp_db.logradouro, max_len=60)
-                transp_municipio_clean = self._limpar_texto(transp_db.cidade, max_len=60)
+                transp_razao_clean = sanitize_sefaz_field(transp_db.nome_razao, "xNome")
+                transp_cnpj_cpf_clean = only_alnum_upper(transp_db.cpf_cnpj, max_len=14)
+                transp_logradouro_clean = sanitize_sefaz_text(transp_db.logradouro, max_len=60, min_len=1)
+                transp_municipio_clean = sanitize_sefaz_field(transp_db.cidade, "xMun")
                 transp_uf = (transp_db.estado.value if hasattr(transp_db.estado, 'value') else transp_db.estado or "").upper()
-                
+
                 erros_transp = []
                 if not transp_razao_clean:
                     erros_transp.append("Razão Social")
                 if not transp_cnpj_cpf_clean:
                     erros_transp.append("CNPJ/CPF")
-                
+
                 # Se o endereço começar a ser preenchido, valida as partes obrigatórias do endereço da transportadora
                 if transp_logradouro_clean or transp_municipio_clean or transp_uf:
                     if not transp_logradouro_clean:
@@ -2717,7 +2815,7 @@ class NFeService:
                         erros_transp.append("Município/Cidade")
                     if not transp_uf:
                         erros_transp.append("Estado (UF)")
-                
+
                 if erros_transp:
                     raise HTTPException(
                         status_code=400,
@@ -2726,18 +2824,16 @@ class NFeService:
 
                 # 1. PREPARAÇÃO DOS DADOS
                 doc_transp = transp_cnpj_cpf_clean
-                
+
                 # Tratamento da Inscrição Estadual
-                ie_transp = self._limpar_formatacao(transp_db.inscricao_estadual)
-                if not ie_transp:
-                    ie_transp = None
-                
+                ie_transp, _ = normalize_ie(transp_db.inscricao_estadual)
+
                 # 2. DEFINIÇÃO DO TIPO DE DOCUMENTO
-                tipo_doc = "CNPJ"
+                tipo_doc = "CPF" if (len(doc_transp) == 11 and doc_transp.isdigit()) else "CNPJ"
                 num_doc = doc_transp
-                if len(doc_transp) == 11:
-                    tipo_doc = "CPF"
-                
+                if tipo_doc == "CNPJ" and len(doc_transp) == 14:
+                    transp_cnpj_for_xml = doc_transp
+
                 # 3. CRIAÇÃO DO OBJETO
                 transportadora_nfe = Transportadora(
                     razao_social=transp_razao_clean,
@@ -2747,7 +2843,7 @@ class NFeService:
                     endereco_logradouro=transp_logradouro_clean or None,
                     endereco_municipio=transp_municipio_clean or None,
                     endereco_uf=transp_uf or None,
-                    endereco_bairro=self._limpar_texto(transp_db.bairro, max_len=60) if transp_db.bairro else None
+                    endereco_bairro=sanitize_sefaz_field(transp_db.bairro, "xBairro") if transp_db.bairro else None
                 )
 
                 # VINCULA À NOTA
@@ -2758,16 +2854,16 @@ class NFeService:
                 nota_fiscal.transporte_modalidade_frete = mod_frete
 
                 if pedido.veiculo_placa:
-                    # Limpa placa (remove traços/espaços e joga pra maiúsculo)
-                    placa_clean = pedido.veiculo_placa.replace("-", "").replace(" ", "").upper().strip()
-                    nota_fiscal.transporte_veiculo_placa = placa_clean
-                
+                    placa_clean = normalize_placa(pedido.veiculo_placa)
+                    if placa_clean:
+                        nota_fiscal.transporte_veiculo_placa = placa_clean
+
                 if pedido.veiculo_uf:
                     uf_veic = pedido.veiculo_uf.value if hasattr(pedido.veiculo_uf, 'value') else pedido.veiculo_uf
-                    nota_fiscal.transporte_veiculo_uf = uf_veic
-                
+                    nota_fiscal.transporte_veiculo_uf = sanitize_sefaz_text(uf_veic, max_len=2).upper()
+
                 if pedido.veiculo_antt:
-                    nota_fiscal.transporte_veiculo_rntc = self._limpar_formatacao(pedido.veiculo_antt)
+                    nota_fiscal.transporte_veiculo_rntc = sanitize_sefaz_field(pedido.veiculo_antt, "RNTC")
 
             else:
                 # Se não tem transportadora, define apenas a modalidade (ex: 9 - Sem Frete)
@@ -2836,9 +2932,9 @@ class NFeService:
 
                 nota_fiscal.adicionar_transporte_volume(
                     quantidade=pedido.volumes_quantidade,
-                    especie=pedido.volumes_especie,
-                    marca=pedido.volumes_marca,
-                    numeracao=pedido.volumes_numeracao,
+                    especie=sanitize_sefaz_field(pedido.volumes_especie or "VOLUMES", "esp") or "VOLUMES",
+                    marca=sanitize_sefaz_field(pedido.volumes_marca, "marca") or None,
+                    numeracao=sanitize_sefaz_field(pedido.volumes_numeracao, "nVol") or None,
                     peso_liquido=peso_liquido_final,
                     peso_bruto=peso_bruto_final
                 )
@@ -2893,9 +2989,10 @@ class NFeService:
                     if tot_cof_hdr > 0:
                         resumo_parts.append(f"COFINS Imp: R$ {tot_cof_hdr:.2f}")
                     if resumo_parts:
-                        resumo_txt = self._limpar_texto(" | ".join(resumo_parts))
+                        resumo_txt = sanitize_sefaz_field(" | ".join(resumo_parts), "infCpl")
                         cur_inf = getattr(nota_fiscal, 'informacoes_complementares_interesse_contribuinte', '') or ''
-                        merged_inf = f"{cur_inf.strip()} - {resumo_txt}".strip(" -") if cur_inf else resumo_txt
+                        merged_inf = f"{cur_inf.strip()} ; {resumo_txt}".strip(" ;") if cur_inf else resumo_txt
+                        merged_inf = sanitize_sefaz_field(merged_inf, "infCpl")
                         nota_fiscal.informacoes_complementares_interesse_contribuinte = merged_inf
                         nota_fiscal.informacoes_complementares = merged_inf
             
@@ -3048,11 +3145,11 @@ class NFeService:
                     print(f"AVISO: valor_desconto_item negativo ({valor_desconto_item}), convertendo para positivo. pedido.desconto={pedido.desconto}")
                     valor_desconto_item = abs(valor_desconto_item)
 
-                ncm = self._limpar_formatacao(produto_db.ncm) or '00000000'
+                ncm = only_digits(produto_db.ncm, max_len=8) or '00000000'
                 cfop = None
                 
                 unidade = produto_db.unidade.value if hasattr(produto_db.unidade, 'value') else 'UN'
-                unidade = unidade.upper()
+                unidade = sanitize_sefaz_field(unidade, "uCom").upper() or 'UN'
 
                 # --- CORREÇÃO AQUI: Mapeamento de Origem ---
                 # Pega o valor do banco (ex: "nacional")
@@ -3395,7 +3492,7 @@ class NFeService:
                         cbenef_val = 'SEM CBENEF' # Fallback automático aceito pela SEFAZ
                 
                 if cbenef_val:
-                    kwargs_tributos['cbenef'] = cbenef_val # Injeta direto no construtor da pynfe
+                    kwargs_tributos['cbenef'] = sanitize_sefaz_text(cbenef_val, max_len=10) # Injeta direto no construtor da pynfe
                 # ==============================================================================
                 
                 # Cálculo da carga tributária aproximada (Lei da Transparência)
@@ -3547,7 +3644,10 @@ class NFeService:
                 inf_prod_final = " | ".join(lista_infos).strip()
 
                 # ADICIONAR PRODUTO
-                gtin_val = produto_db.gtin if produto_db.gtin else 'SEM GTIN'
+                gtin_val = normalize_gtin(
+                    produto_db.gtin,
+                    field_label=f"GTIN/EAN do produto {produto_db.sku or prod_id}",
+                )
 
                 outras_despesas_item = safe_decimal(item.get('outras_despesas', 0))
                 if tipo_op_enum == RegraTipoOperacaoEnum.importacao:
@@ -3557,8 +3657,9 @@ class NFeService:
                         if i < len(proc_itens_list):
                             proc_item = proc_itens_list[i]
 
-                    item_cfop = self._limpar_formatacao(
-                        item.get('cfop') or (getattr(proc_item, 'cfop', None) if proc_item is not None else None) or ''
+                    item_cfop = only_digits(
+                        item.get('cfop') or (getattr(proc_item, 'cfop', None) if proc_item is not None else None) or '',
+                        max_len=4,
                     )
                     if item_cfop and item_cfop.startswith('3'):
                         cfop = item_cfop
@@ -3597,22 +3698,22 @@ class NFeService:
                             d_reg = getattr(proc_importacao, 'data_registro', None)
                             d_des = getattr(proc_importacao, 'data_desembaraco', None)
                             di_data_injection[itens_adicionados_count] = {
-                                'nDI': str(proc_importacao.numero_di),
+                                'nDI': sanitize_sefaz_field(proc_importacao.numero_di, "nDI"),
                                 'dDI': d_reg.strftime('%Y-%m-%d') if hasattr(d_reg, 'strftime') else str(d_reg or ''),
-                                'xLocDesemb': self._limpar_texto(getattr(proc_importacao, 'local_desembaraco', None) or 'PARANAGUA', max_len=60),
-                                'UFDesemb': str(getattr(proc_importacao, 'uf_desembaraco', None) or uf_empresa).upper(),
+                                'xLocDesemb': sanitize_sefaz_field(getattr(proc_importacao, 'local_desembaraco', None) or 'PARANAGUA', "xLocDesemb"),
+                                'UFDesemb': sanitize_sefaz_text(getattr(proc_importacao, 'uf_desembaraco', None) or uf_empresa, max_len=2).upper(),
                                 'dDesemb': d_des.strftime('%Y-%m-%d') if hasattr(d_des, 'strftime') else str(d_des or ''),
                                 'tpViaTransp': str(getattr(proc_importacao, 'via_transporte', None) or '1'),
                                 'vAFRMM': safe_decimal(getattr(proc_importacao, 'valor_afrmm', 0)),
                                 'tpIntermedio': str(getattr(proc_importacao, 'tipo_intermedio', None) or '1'),
-                                'CNPJ': self._limpar_formatacao(getattr(proc_importacao, 'cnpj_terceiro', None) or ''),
-                                'UFTerceiro': str(getattr(proc_importacao, 'uf_terceiro', None) or '').upper(),
-                                'cExportador': self._limpar_texto(getattr(proc_importacao, 'codigo_exportador', None) or 'EXP01', max_len=60),
+                                'CNPJ': only_alnum_upper(getattr(proc_importacao, 'cnpj_terceiro', None) or '', max_len=14),
+                                'UFTerceiro': sanitize_sefaz_text(getattr(proc_importacao, 'uf_terceiro', None) or '', max_len=2).upper(),
+                                'cExportador': sanitize_sefaz_field(getattr(proc_importacao, 'codigo_exportador', None) or 'EXP01', "cExportador"),
                                 'adicoes': [{
                                     'nAdicao': int(getattr(proc_item, 'n_adicao', 1) or 1),
                                     'nSeqAdic': int(getattr(proc_item, 'n_seq_adic', 1) or 1),
-                                    'cFabricante': self._limpar_texto(getattr(proc_item, 'codigo_fabricante', None) or 'FAB01', max_len=60),
-                                    'nDraw': getattr(proc_item, 'numero_drawback', None),
+                                    'cFabricante': sanitize_sefaz_field(getattr(proc_item, 'codigo_fabricante', None) or 'FAB01', "cFabricante"),
+                                    'nDraw': sanitize_sefaz_field(getattr(proc_item, 'numero_drawback', None), "nDraw") or None,
                                 }],
                             }
                     elif di_dict:
@@ -3629,23 +3730,25 @@ class NFeService:
                 if tipo_op_enum == RegraTipoOperacaoEnum.complemento and qtd == 0:
                     v_prod_xml = Decimal('0.00')
 
+                qtd_xml = Decimal(quantize_decimal_str(qtd, decimals=4))
+
                 nota_fiscal.adicionar_produto_servico(
-                    codigo=self._limpar_texto(str(produto_db.sku)),
-                    descricao=self._limpar_texto(produto_db.descricao),
+                    codigo=sanitize_sefaz_field(str(produto_db.sku), "cProd"),
+                    descricao=sanitize_sefaz_field(produto_db.descricao, "xProd"),
                     ncm=ncm,
-                    cfop=cfop,
+                    cfop=only_digits(cfop, max_len=4),
                     unidade_comercial=unidade,
                     ean=gtin_val,
                     ean_tributavel=gtin_val,
-                    quantidade_comercial=qtd,
+                    quantidade_comercial=qtd_xml,
                     valor_unitario_comercial=valor_unit,
                     valor_total_bruto=v_prod_xml,
-                    unidade_tributavel=unidade,
-                    quantidade_tributavel=qtd,
+                    unidade_tributavel=sanitize_sefaz_field(unidade, "uTrib").upper() or 'UN',
+                    quantidade_tributavel=qtd_xml,
                     valor_unitario_tributavel=valor_unit,
                     ind_total=1,
                     valor_tributos_aprox=valor_tributos_aprox,
-                    informacoes_adicionais=self._limpar_texto(inf_prod_final),
+                    informacoes_adicionais=sanitize_sefaz_field(inf_prod_final, "infAdProd"),
                     total_frete=valor_frete_item,
                     desconto=valor_desconto_item,
                     outras_despesas_acessorias=outras_despesas_item,
@@ -3728,13 +3831,16 @@ class NFeService:
                                     v_p = Decimal('0.01')
 
                             ind_p = 1 if t_p in ['03', '05', '14', '15'] else 0
-                            desc_p = (item_p.get('pagamento_descricao') or "Outros") if t_p == '99' else ""
+                            desc_p = sanitize_sefaz_text(
+                                (item_p.get('pagamento_descricao') or "Outros") if t_p == '99' else "",
+                                max_len=60,
+                            )
 
                             nota_fiscal.adicionar_pagamento(
                                 t_pag=t_p,
                                 v_pag=v_p,
                                 ind_pag=ind_p,
-                                x_pag=desc_p[:60].strip() if t_p == '99' else ""
+                                x_pag=desc_p if t_p == '99' else ""
                             )
 
                         # Se a soma dos pagamentos for maior que o total da nota, define valor_troco para evitar erro 866
@@ -3749,13 +3855,16 @@ class NFeService:
                         valor_pagamento = Decimal('0.00000001')
 
                     # Pega a descrição (se for 99 Outros)
-                    desc_pagamento = pedido.pagamento_descricao or "Outros" if t_pag == '99' else ""
+                    desc_pagamento = sanitize_sefaz_text(
+                        (pedido.pagamento_descricao or "Outros") if t_pag == '99' else "",
+                        max_len=60,
+                    )
 
                     nota_fiscal.adicionar_pagamento(
                         t_pag=t_pag,
                         v_pag=valor_pagamento,
                         ind_pag=ind_pag,
-                        x_pag=desc_pagamento[:60].strip() if t_pag == '99' else ""
+                        x_pag=desc_pagamento if t_pag == '99' else ""
                     )
             else:
                 # Devolução / Ajuste / Complementar (Fin in [2, 3, 4]): A lib gera o XML <pag> com 90=Sem Pagamento
@@ -3804,18 +3913,19 @@ class NFeService:
                     difal_text = "ICMS DIFAL a nao contribuinte consumidor final, disposto na EC 87/2015. " + " | ".join(difal_parts) + "."
                     difal_text += " Procedimento autorizado pelo Regime Especial n 8.092/2024."
                     
-                    difal_text = self._limpar_texto(difal_text)
-                    
+                    difal_text = sanitize_sefaz_field(difal_text, "infCpl")
+
                     current_inf = getattr(nota_fiscal, 'informacoes_complementares_interesse_contribuinte', '') or getattr(nota_fiscal, 'informacoes_complementares', '') or ""
                     if current_inf:
                         # Previne duplicação caso essa função seja rodada de novo
                         if "EC 87/2015" not in current_inf:
-                            texto_final = current_inf.strip() + " - " + difal_text
+                            texto_final = current_inf.strip() + " ; " + difal_text
                         else:
                             texto_final = current_inf
                     else:
                         texto_final = difal_text
 
+                    texto_final = sanitize_sefaz_field(texto_final, "infCpl")
                     nota_fiscal.informacoes_complementares_interesse_contribuinte = texto_final
                     nota_fiscal.informacoes_complementares = texto_final
 
@@ -3837,11 +3947,27 @@ class NFeService:
                 csrt_atual = getattr(settings, "RESP_TECNICO_CSRT", None)
 
             if settings.RESP_TECNICO_CNPJ:
+                resp_cnpj = only_alnum_upper(settings.RESP_TECNICO_CNPJ, max_len=14)
+                resp_contato = sanitize_sefaz_field(
+                    getattr(settings, "RESP_TECNICO_CONTATO", "") or "",
+                    "xContato",
+                )
+                resp_email = normalize_email_nfe(
+                    getattr(settings, "RESP_TECNICO_EMAIL", "") or "",
+                    min_len=6,
+                    max_len=60,
+                    field_label="E-mail do Responsável Técnico",
+                ) or ""
+                resp_fone = normalize_fone(
+                    getattr(settings, "RESP_TECNICO_FONE", "") or "",
+                    required=True,
+                    field_label="Telefone do Responsável Técnico",
+                ) or ""
                 nota_fiscal.adicionar_responsavel_tecnico(
-                    cnpj=settings.RESP_TECNICO_CNPJ,
-                    contato=settings.RESP_TECNICO_CONTATO,
-                    email=settings.RESP_TECNICO_EMAIL,
-                    fone=settings.RESP_TECNICO_FONE,
+                    cnpj=resp_cnpj,
+                    contato=resp_contato,
+                    email=resp_email,
+                    fone=resp_fone,
                     csrt=csrt_atual
                 )
 
@@ -3850,10 +3976,8 @@ class NFeService:
             nfe_xml_obj = serializador.exportar()
 
             # 1. Garante que temos um objeto lxml (root)
-            if isinstance(nfe_xml_obj, str):
-                root = etree.fromstring(nfe_xml_obj.encode('utf-8'))
-            elif isinstance(nfe_xml_obj, bytes):
-                root = etree.fromstring(nfe_xml_obj)
+            if isinstance(nfe_xml_obj, (str, bytes)):
+                root = safe_xml_fromstring(nfe_xml_obj)
             else:
                 root = nfe_xml_obj
 
@@ -4043,7 +4167,13 @@ class NFeService:
 
                 # Executa a limpeza reconstruindo a árvore a partir da raiz
                 root = clean_recursive(root)
-                
+                self._restore_alphanumeric_cnpjs_nfe(
+                    root,
+                    emit_cnpj=emp_cnpj_clean,
+                    dest_cnpj=dest_cnpj_for_xml,
+                    transp_cnpj=transp_cnpj_for_xml,
+                )
+
                 # debug visual opcional
                 # print(etree.tostring(root, pretty_print=True).decode())
 
@@ -4056,18 +4186,19 @@ class NFeService:
                 # Mantemos o objeto 'root' original para tentar enviar, mas avisamos no log.
 
             # ==============================================================================
-            # 5. ASSINATURA E ENVIO (V4 - CORREÇÃO DE TIPO PYNFE)
-            # Limpa os bytes e reconverte para Elemento para satisfazer a lib pynfe
+            # 5. VALIDAÇÃO PREVENTIVA XSD, ASSINATURA E ENVIO
             # ==============================================================================
-            
-            # 1. Configura e Assina (usando o root limpo da etapa anterior)
+            validate_pre_sign(root, "nfe")
+
+            # 1. Configura e Assina (usando o root limpo e validado da etapa anterior)
             assinador = AssinaturaA1(cert_path, senha_cert)
             xml_assinado_element = assinador.assinar(root)
 
             # 2. Serialização para Bytes (Para limpeza cirúrgica) - REMOVIDO PARA EVITAR ERRO 298
             # A limpeza via regex quebra a assinatura digital.
-            
+
             root_enviar = xml_assinado_element
+            validate_signed(root_enviar, "nfe")
 
             # 5. Envio SEFAZ
             con = ComunicacaoSefaz(uf_empresa, cert_path, senha_cert, homologacao=ambiente_homologacao)
@@ -4123,7 +4254,7 @@ class NFeService:
                     nfe_proc = etree.Element(f"{{{ns_nfe}}}nfeProc", versao="4.00", nsmap={None: ns_nfe})
                     
                     # Adiciona a NFe assinada
-                    nfe_proc.append(etree.fromstring(xml_assinado.encode('utf-8')))
+                    nfe_proc.append(safe_xml_fromstring(xml_assinado))
                     
                     # Adiciona o Protocolo (extraído da resposta da SEFAZ)
                     prot_nfe = xml_resp.xpath('//ns:protNFe', namespaces=ns)
@@ -4279,6 +4410,9 @@ class NFeService:
                 erro_msg = response_data.text if hasattr(response_data, 'text') else str(response_data)
                 raise HTTPException(status_code=500, detail=f"Erro na comunicação SEFAZ: {erro_msg}")
 
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("emitir_nfe", fve, {"pedido_id": pedido_id})
+
         except Exception as e:
             # Logar erro real
             print(f"Erro NFe: {e}")
@@ -4308,9 +4442,14 @@ class NFeService:
 
         if not pedido:
             raise HTTPException(status_code=404, detail="Pedido não encontrado.")
-        
+
         if not pedido.chave_acesso or not pedido.protocolo_autorizacao:
             raise HTTPException(status_code=400, detail="Pedido não possui NFe autorizada para cancelar.")
+
+        try:
+            justificativa_clean = sanitize_sefaz_field(justificativa, "xJust")
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("cancelar_nfe", fve, {"pedido_id": pedido_id})
 
         # 2. Configurações
         cert_path = self._get_certificado_path()
@@ -4320,28 +4459,28 @@ class NFeService:
         ambiente_homologacao = (self.empresa.ambiente_sefaz.value == 2)
 
         try:
-            # --- CORREÇÃO DE FUSO HORÁRIO ---
-            # FIX: Usar UTC direto. O problema anterior era que datetime.now(br_tz) gerava 11:46-03:00.
-            # O serializador do evento estava ignorando o -03:00 e gerando 11:46+00:00 (UTC), o que é 3h no passado.
-            # Usando UTC direto (14:46+00:00), o horário absoluto fica correto.
-            dh_evento = datetime.now(timezone.utc)
+            dh_evento = datetime.now(TZ_BR)
+            cnpj_clean = only_alnum_upper(self.empresa.cnpj, max_len=14)
 
             # 3. Cria Evento de Cancelamento
             evento = EventoCancelarNota(
-                cnpj=self._limpar_formatacao(self.empresa.cnpj),
+                cnpj=cnpj_clean,
                 chave=pedido.chave_acesso,
-                data_emissao=dh_evento, # Passamos a data com timezone aware
+                data_emissao=dh_evento,
                 uf=uf_empresa,
                 protocolo=pedido.protocolo_autorizacao,
-                justificativa=justificativa
+                justificativa=justificativa_clean
             )
 
-            # 4. Serialização e Assinatura
+            # 4. Serialização, Validação XSD e Assinatura
             serializador = SerializacaoXML(_fonte_dados, homologacao=ambiente_homologacao)
             xml_evento = serializador.serializar_evento(evento)
-            
+            xml_evento = self._fix_event_xml_after_serialize(xml_evento, cnpj_clean, dh_evento)
+            validate_pre_sign(xml_evento, "cancelamento")
+
             assinador = AssinaturaA1(cert_path, senha_cert)
             xml_assinado = assinador.assinar(xml_evento)
+            validate_signed(xml_assinado, "cancelamento")
 
             # 5. Envio para SEFAZ
             con = ComunicacaoSefaz(uf_empresa, cert_path, senha_cert, homologacao=ambiente_homologacao)
@@ -4364,7 +4503,7 @@ class NFeService:
                     # Precisamos fazer o parse manual do XML retornado
                     try:
                         # envio.content contém os bytes do XML
-                        xml_resp = etree.fromstring(envio.content)
+                        xml_resp = safe_xml_fromstring(envio.content)
                     except Exception as e:
                         raise HTTPException(status_code=500, detail=f"Erro ao ler XML de retorno: {str(e)}")
                 else:
@@ -4430,6 +4569,9 @@ class NFeService:
             else:
                 raise HTTPException(status_code=500, detail="Erro desconhecido: Sem XML de resposta.")
 
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("cancelar_nfe", fve, {"pedido_id": pedido_id})
+
         finally:
             if os.path.exists(cert_path):
                 try: os.remove(cert_path)
@@ -4447,9 +4589,14 @@ class NFeService:
 
         if not pedido:
             raise HTTPException(status_code=404, detail="Pedido não encontrado.")
-        
+
         if not pedido.chave_acesso:
             raise HTTPException(status_code=400, detail="Pedido não possui NFe autorizada para corrigir.")
+
+        try:
+            texto_correcao_clean = sanitize_sefaz_field(texto_correcao, "xCorrecao")
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("corrigir_nfe", fve, {"pedido_id": pedido_id})
 
         # 2. Configurações
         cert_path = self._get_certificado_path()
@@ -4459,25 +4606,30 @@ class NFeService:
         ambiente_homologacao = (self.empresa.ambiente_sefaz.value == 2)
 
         try:
+            cnpj_clean = only_alnum_upper(self.empresa.cnpj, max_len=14)
             n_seq = 1
             while n_seq <= 20:
+                dh_evento = datetime.now(TZ_BR)
                 # 3. Cria Evento de Carta de Correção
                 # Nota: n_seq_evento agora dinâmico para tratar duplicidade (Rejeição 631)
                 evento = EventoCartaCorrecao(
-                    cnpj=self._limpar_formatacao(self.empresa.cnpj),
+                    cnpj=cnpj_clean,
                     chave=pedido.chave_acesso,
-                    data_emissao=datetime.now(timezone.utc),
+                    data_emissao=dh_evento,
                     uf=uf_empresa,
-                    n_seq_evento=n_seq, 
-                    correcao=texto_correcao
+                    n_seq_evento=n_seq,
+                    correcao=texto_correcao_clean
                 )
 
-                # 4. Serialização e Assinatura
+                # 4. Serialização, Validação XSD e Assinatura
                 serializador = SerializacaoXML(_fonte_dados, homologacao=ambiente_homologacao)
                 xml_evento = serializador.serializar_evento(evento)
-                
+                xml_evento = self._fix_event_xml_after_serialize(xml_evento, cnpj_clean, dh_evento)
+                validate_pre_sign(xml_evento, "cce")
+
                 assinador = AssinaturaA1(cert_path, senha_cert)
                 xml_assinado = assinador.assinar(xml_evento)
+                validate_signed(xml_assinado, "cce")
 
                 # 5. Envio para SEFAZ
                 con = ComunicacaoSefaz(uf_empresa, cert_path, senha_cert, homologacao=ambiente_homologacao)
@@ -4494,7 +4646,7 @@ class NFeService:
                 elif hasattr(envio, 'status_code'):
                     if envio.status_code == 200:
                         try:
-                            xml_resp = etree.fromstring(envio.content)
+                            xml_resp = safe_xml_fromstring(envio.content)
                         except Exception as e:
                             raise HTTPException(status_code=500, detail=f"Erro ao ler XML de retorno: {str(e)}")
                     else:
@@ -4536,7 +4688,7 @@ class NFeService:
                             nProt_cce = nProt_nodes[0].text if nProt_nodes else 'N/A'
                             dhReg_cce = dhReg_nodes[0].text if dhReg_nodes else datetime.now(TZ_BR).isoformat()
                             
-                            cnpj_cpf = self._limpar_formatacao(self.empresa.cnpj)
+                            cnpj_cpf = only_alnum_upper(self.empresa.cnpj, max_len=14)
 
                             # GERA O PDF
                             pdf_cce_b64 = self._gerar_pdf_cce(
@@ -4545,7 +4697,7 @@ class NFeService:
                                 protocolo=nProt_cce,
                                 data_evento=dhReg_cce,
                                 uf=uf_empresa,
-                                texto_correcao=texto_correcao
+                                texto_correcao=texto_correcao_clean
                             )
 
                             # Atualiza status SEFAZ no pedido para refletir a correção
@@ -4568,6 +4720,9 @@ class NFeService:
                     raise HTTPException(status_code=500, detail="Erro desconhecido: Sem XML de resposta.")
             
             raise HTTPException(status_code=400, detail="Limite de tentativas de sequencial de CC-e atingido (20).")
+
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("corrigir_nfe", fve, {"pedido_id": pedido_id})
 
         finally:
             if os.path.exists(cert_path):
@@ -4863,7 +5018,7 @@ class NFeService:
                 # Tenta mapear pelo XML autorizado da nota original
                 if ref_db.xml_autorizado:
                     try:
-                        xml_orig = etree.fromstring(ref_db.xml_autorizado.encode('utf-8'))
+                        xml_orig = safe_xml_fromstring(ref_db.xml_autorizado)
                         for det_orig in xml_orig.xpath('//*[local-name()="det"]'):
                             n_orig = det_orig.get('nItem')
                             cprod_nodes = det_orig.xpath('.//*[local-name()="cProd"]')
@@ -5470,7 +5625,7 @@ class NFeService:
 
         try:
             # Parse do XML para obter dhRecbto (Data de Recebimento do Protocolo)
-            root = etree.fromstring(pedido.xml_autorizado.encode('utf-8'))
+            root = safe_xml_fromstring(pedido.xml_autorizado)
             ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
             
             dhRecbto = datetime.now(TZ_BR).isoformat()
@@ -5522,7 +5677,7 @@ class NFeService:
             ).first()
             
             if pedido and pedido.xml_autorizado:
-                root = etree.fromstring(pedido.xml_autorizado.encode('utf-8'))
+                root = safe_xml_fromstring(pedido.xml_autorizado)
                 ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
                 dhRecbto = pedido.protocolo_autorizacao
                 prot_nodes = root.xpath('//ns:protNFe/ns:infProt/ns:dhRecbto', namespaces=ns)
@@ -5607,7 +5762,7 @@ class NFeService:
                     logger.warning(f"Resposta vazia da SEFAZ no lote {lotes_processados}")
                     break
                 
-                root = etree.fromstring(resp.text.encode('utf-8'))
+                root = safe_xml_fromstring(resp.text)
                 ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
                 
                 c_stat_nodes = root.xpath('//ns:cStat', namespaces=ns)
@@ -5663,7 +5818,7 @@ class NFeService:
                     nsu_doc = doc.get('NSU')
                     logger.debug(f"Processando documento compactado NSU: {nsu_doc}")
                     xml_decode = gzip.decompress(base64.b64decode(doc.text))
-                    doc_root = etree.fromstring(xml_decode)
+                    doc_root = safe_xml_fromstring(xml_decode)
                     tag_local = etree.QName(doc_root).localname
                     
                     # Busca chave de acesso (comum em quase todos os docs)
@@ -5762,37 +5917,96 @@ class NFeService:
             models.NotaFiscalRecebida.id_empresa == self.id_empresa,
             models.NotaFiscalRecebida.id_sequencial == nota_id
         ).first()
+        if not nota:
+            raise HTTPException(status_code=404, detail="Nota não encontrada.")
+        if not getattr(nota, "chave_acesso", None):
+            raise HTTPException(status_code=400, detail="Nota não possui chave de acesso para manifestação.")
+
         cert_path = self._get_certificado_path()
         try:
-            from pynfe.entidades.evento import Evento
+            from pynfe.entidades.evento import EventoManifestacaoDest
             logger.debug(f"Manifestando ciência para Chave: {nota.chave_acesso}")
-            
+
             # Extrai e formata a UF de forma segura (evitando erros se não for Enum)
             uf_empresa = self.empresa.estado.value if hasattr(self.empresa.estado, 'value') else self.empresa.estado
             uf_empresa = uf_empresa.upper() if uf_empresa else 'SP' # Fallback para evitar erro crítico
-            
+
+            cnpj_clean = only_alnum_upper(self.empresa.cnpj, max_len=14)
+            dh_evento = datetime.now(TZ_BR)
+
             con = ComunicacaoSefaz(uf_empresa, cert_path, self.empresa.certificado_senha, homologacao=False)
-            
-            evento = Evento(
-                cnpj=self._limpar_formatacao(self.empresa.cnpj),
+
+            evento = EventoManifestacaoDest(
+                cnpj=cnpj_clean,
                 chave=nota.chave_acesso,
-                tipo='210210',
-                motivo='Ciencia da Operacao',
-                data_emissao=datetime.now(timezone.utc),
-                uf=uf_empresa
+                data_emissao=dh_evento,
+                uf=uf_empresa,
+                operacao=2,
             )
-            
+
             serializador = SerializacaoXML(_fonte_dados, homologacao=False)
             xml_evento = serializador.serializar_evento(evento)
+            xml_evento = self._fix_event_xml_after_serialize(xml_evento, cnpj_clean, dh_evento)
+            validate_pre_sign(xml_evento, "manifestacao")
+
             assinador = AssinaturaA1(cert_path, self.empresa.certificado_senha)
             xml_assinado = assinador.assinar(xml_evento)
-            
+            validate_signed(xml_assinado, "manifestacao")
+
             resp = con.evento(modelo='nfe', evento=xml_assinado)
             logger.info(f"Evento de ciência enviado para Chave {nota.chave_acesso}. Resposta SEFAZ: {resp}")
+
+            xml_resp = None
+            if isinstance(resp, tuple):
+                if resp[0] == 0:
+                    xml_resp = resp[1]
+                else:
+                    raise HTTPException(status_code=400, detail=f"Erro na comunicação SEFAZ: {resp}")
+            elif hasattr(resp, 'status_code'):
+                if resp.status_code == 200:
+                    try:
+                        xml_resp = safe_xml_fromstring(resp.content)
+                    except Exception as e:
+                        raise HTTPException(status_code=502, detail=f"Erro ao ler XML de retorno da SEFAZ: {str(e)}")
+                else:
+                    raise HTTPException(status_code=502, detail=f"Erro HTTP SEFAZ: {resp.status_code}")
+            elif isinstance(resp, etree._Element):
+                xml_resp = resp
+
+            if xml_resp is not None:
+                ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
+                cStat_nodes = xml_resp.xpath('//ns:cStat', namespaces=ns) or xml_resp.xpath('//*[local-name()="cStat"]')
+                xMotivo_nodes = xml_resp.xpath('//ns:xMotivo', namespaces=ns) or xml_resp.xpath('//*[local-name()="xMotivo"]')
+                cStat = (cStat_nodes[0].text or '').strip() if cStat_nodes and cStat_nodes[0].text else ''
+                xMotivo = (xMotivo_nodes[0].text or '').strip() if xMotivo_nodes and xMotivo_nodes[0].text else 'Sem motivo'
+
+                if cStat == '128':
+                    cStat_evt = (
+                        xml_resp.xpath('//ns:retEvento/ns:infEvento/ns:cStat', namespaces=ns)
+                        or xml_resp.xpath('//*[local-name()="retEvento"]/*[local-name()="infEvento"]/*[local-name()="cStat"]')
+                    )
+                    xMot_evt = (
+                        xml_resp.xpath('//ns:retEvento/ns:infEvento/ns:xMotivo', namespaces=ns)
+                        or xml_resp.xpath('//*[local-name()="retEvento"]/*[local-name()="infEvento"]/*[local-name()="xMotivo"]')
+                    )
+                    if cStat_evt and cStat_evt[0].text:
+                        cStat = cStat_evt[0].text.strip()
+                    if xMot_evt and xMot_evt[0].text:
+                        xMotivo = xMot_evt[0].text.strip()
+
+                if cStat not in ('135', '136'):
+                    log_warning(
+                        "DFE", "nfe_service", "manifestar_ciencia", DfeErrorCode.MANIFESTACAO_FAILED,
+                        f"SEFAZ rejeitou manifestação de ciência: cStat={cStat} - {xMotivo}",
+                        {"nota_id": nota_id, "chave": nota.chave_acesso, "cstat": cStat},
+                    )
+                    raise HTTPException(status_code=400, detail=f"{cStat} - {xMotivo}" if cStat else xMotivo)
 
             nota.situacao_manifestacao = "Ciencia Realizada"
             self.db.commit()
             return {"success": True, "message": "Ciência enviada. Aguarde a próxima sincronização para baixar o XML completo."}
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("manifestar_ciencia", fve, {"nota_id": nota_id})
         finally:
             if os.path.exists(cert_path): os.remove(cert_path)
 
@@ -5926,7 +6140,7 @@ class NFeService:
             raise HTTPException(status_code=400, detail="XML completo ainda não disponível. Realize a Ciência primeiro.")
 
         try:
-            root = etree.fromstring(nota.xml_completo.encode('utf-8'))
+            root = safe_xml_fromstring(nota.xml_completo)
             ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
 
             # ==========================================
@@ -5936,8 +6150,8 @@ class NFeService:
             
             # Pega CNPJ ou CPF (caso o fornecedor seja produtor rural/PF)
             cpf_cnpj_node = emit_node.xpath('ns:CNPJ', namespaces=ns) or emit_node.xpath('ns:CPF', namespaces=ns)
-            cnpj_fornecedor = cpf_cnpj_node[0].text if cpf_cnpj_node else None
-            nome_fornecedor = emit_node.xpath('ns:xNome', namespaces=ns)[0].text
+            cnpj_fornecedor = only_alnum_upper(cpf_cnpj_node[0].text, max_len=14) if cpf_cnpj_node else None
+            nome_fornecedor = sanitize_sefaz_field(emit_node.xpath('ns:xNome', namespaces=ns)[0].text, "xNome")
 
             fornecedor = self.db.query(models.Cadastro).filter(
                 models.Cadastro.cpf_cnpj == cnpj_fornecedor,
@@ -5958,45 +6172,49 @@ class NFeService:
                     ender = ender_emit[0]
                     cep_node = ender.xpath('ns:CEP', namespaces=ns)
                     if cep_node and cep_node[0].text:
-                        cep_val = cep_node[0].text
+                        cep_val = only_digits(cep_node[0].text, max_len=8) or '00000000'
                         
                     lgr_node = ender.xpath('ns:xLgr', namespaces=ns)
-                    logradouro_val = lgr_node[0].text if lgr_node else None
+                    logradouro_val = sanitize_sefaz_field(lgr_node[0].text, "xLgr") if (lgr_node and lgr_node[0].text) else None
                     
                     nro_node = ender.xpath('ns:nro', namespaces=ns)
-                    numero_val = nro_node[0].text if nro_node else None
+                    numero_val = sanitize_sefaz_field(nro_node[0].text, "nro") if (nro_node and nro_node[0].text) else None
                     
                     cpl_node = ender.xpath('ns:xCpl', namespaces=ns)
-                    complemento_val = cpl_node[0].text if cpl_node else None
+                    complemento_val = sanitize_sefaz_field(cpl_node[0].text, "xCpl") if (cpl_node and cpl_node[0].text) else None
                     
                     bairro_node = ender.xpath('ns:xBairro', namespaces=ns)
-                    bairro_val = bairro_node[0].text if bairro_node else None
+                    bairro_val = sanitize_sefaz_field(bairro_node[0].text, "xBairro") if (bairro_node and bairro_node[0].text) else None
                     
                     mun_node = ender.xpath('ns:xMun', namespaces=ns)
-                    cidade_val = mun_node[0].text if mun_node else None
+                    cidade_val = sanitize_sefaz_field(mun_node[0].text, "xMun") if (mun_node and mun_node[0].text) else None
                     
                     cmun_node = ender.xpath('ns:cMun', namespaces=ns)
-                    cidade_ibge_val = cmun_node[0].text if cmun_node else None
+                    cidade_ibge_val = only_digits(cmun_node[0].text, max_len=7) if (cmun_node and cmun_node[0].text) else None
                     
                     uf_node = ender.xpath('ns:UF', namespaces=ns)
-                    estado_val = uf_node[0].text if uf_node else None
+                    estado_val = sanitize_sefaz_text(uf_node[0].text, max_len=2).upper() if (uf_node and uf_node[0].text) else None
                     
                     fone_node = ender.xpath('ns:fone', namespaces=ns)
-                    telefone_val = fone_node[0].text if fone_node else None
+                    telefone_val = normalize_fone(fone_node[0].text) if (fone_node and fone_node[0].text) else None
 
                 # --- EXTRAÇÃO DE INSCRIÇÃO ESTADUAL ---
                 ie_node = emit_node.xpath('ns:IE', namespaces=ns)
-                ie_val = ie_node[0].text if ie_node else None
+                ie_raw = ie_node[0].text if ie_node else None
+                ie_val, ie_ind = normalize_ie(ie_raw)
                 
                 # Tipo de pessoa (Física ou Jurídica)
                 tipo_pessoa = models.CadastroTipoPessoaEnum.juridica
                 if cpf_cnpj_node and etree.QName(cpf_cnpj_node[0]).localname == 'CPF':
                     tipo_pessoa = models.CadastroTipoPessoaEnum.fisica
 
-                # Lógica para indicador IE (Contribuinte ou Não)
-                indicador_ie = models.CadastroIndicadorIEEnum.nao_contribuinte
-                if ie_val and ie_val.upper() != 'ISENTO':
+                # Lógica para indicador IE (Contribuinte, Isento ou Não Contribuinte)
+                if ie_ind == 2:
+                    indicador_ie = models.CadastroIndicadorIEEnum.isento
+                elif ie_ind == 1 and ie_val:
                     indicador_ie = models.CadastroIndicadorIEEnum.contribuinte_icms
+                else:
+                    indicador_ie = models.CadastroIndicadorIEEnum.nao_contribuinte
 
                 fornecedor = models.Cadastro(
                     cpf_cnpj=cnpj_fornecedor,
@@ -6412,17 +6630,10 @@ class NFeService:
         modelo_codigo = "55" if modelo_norm in ("55", "nfe") else "65"
         modelo_sefaz = "nfe" if modelo_codigo == "55" else "nfce"
 
-        just_limpa = (justificativa or "").strip()
-        if len(just_limpa) < 15:
-            raise HTTPException(
-                status_code=400,
-                detail="A justificativa deve conter no mínimo 15 caracteres para inutilização na SEFAZ."
-            )
-        if len(just_limpa) > 255:
-            raise HTTPException(
-                status_code=400,
-                detail="A justificativa deve conter no máximo 255 caracteres."
-            )
+        try:
+            just_limpa = sanitize_sefaz_field(justificativa, "xJust")
+        except FiscalValidationError as fve:
+            self._raise_fiscal_http_error("inutilizar_numeracao", fve, {"id_empresa": self.id_empresa})
 
         if (
             numero_inicial is None
@@ -6488,7 +6699,43 @@ class NFeService:
                 homologacao=ambiente_homologacao
             )
 
-            cnpj_limpo = re.sub(r"\D", "", str(self.empresa.cnpj or ""))
+            cnpj_limpo = only_alnum_upper(self.empresa.cnpj, max_len=14)
+            if len(cnpj_limpo) not in (11, 14):
+                raise HTTPException(status_code=400, detail="CNPJ/CPF da empresa inválido para inutilização.")
+
+            # Monta <inutNFe> para validação preventiva XSD antes da assinatura/envio
+            ns_nfe = "http://www.portalfiscal.inf.br/nfe"
+            uf_cod = CODIGOS_ESTADOS[uf_empresa]
+            ano_2 = str(ano_inut)[-2:].zfill(2)
+            cnpj_id = cnpj_limpo.zfill(14) if len(cnpj_limpo) == 11 and cnpj_limpo.isdigit() else cnpj_limpo
+            id_inut = (
+                f"ID{uf_cod}{ano_2}{cnpj_id}{modelo_codigo}"
+                f"{str(serie).zfill(3)}{str(numero_inicial).zfill(9)}{str(numero_final).zfill(9)}"
+            )
+            inut_xml = etree.Element(f"{{{ns_nfe}}}inutNFe", versao="4.00", nsmap={None: ns_nfe})
+            inf_inut = etree.SubElement(inut_xml, f"{{{ns_nfe}}}infInut", Id=id_inut)
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}tpAmb").text = "2" if ambiente_homologacao else "1"
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}xServ").text = "INUTILIZAR"
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}cUF").text = uf_cod
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}ano").text = ano_2
+            if len(cnpj_limpo) == 11 and cnpj_limpo.isdigit():
+                etree.SubElement(inf_inut, f"{{{ns_nfe}}}CPF").text = cnpj_limpo
+            else:
+                etree.SubElement(inf_inut, f"{{{ns_nfe}}}CNPJ").text = cnpj_limpo
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}mod").text = modelo_codigo
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}serie").text = str(serie)
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}nNFIni").text = str(numero_inicial)
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}nNFFin").text = str(numero_final)
+            etree.SubElement(inf_inut, f"{{{ns_nfe}}}xJust").text = just_limpa
+
+            try:
+                validate_pre_sign(inut_xml, "inutilizacao")
+            except FiscalValidationError as fve:
+                self._raise_fiscal_http_error(
+                    "inutilizar_numeracao",
+                    fve,
+                    {"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final},
+                )
 
             log_info(
                 "NFE", "nfe_service", "inutilizar_numeracao", LogStatus.PROCESSING,
@@ -6498,14 +6745,29 @@ class NFeService:
 
             # 3. Transmissão para SEFAZ
             try:
-                resposta = comunicacao.inutilizacao(
-                    modelo=modelo_sefaz,
-                    cnpj=cnpj_limpo,
-                    numero_inicial=numero_inicial,
-                    numero_final=numero_final,
-                    justificativa=just_limpa,
-                    ano=ano_inut,
-                    serie=str(serie)
+                if cnpj_limpo.isdigit():
+                    resposta = comunicacao.inutilizacao(
+                        modelo=modelo_sefaz,
+                        cnpj=cnpj_limpo,
+                        numero_inicial=numero_inicial,
+                        numero_final=numero_final,
+                        justificativa=just_limpa,
+                        ano=ano_inut,
+                        serie=str(serie)
+                    )
+                else:
+                    # CNPJ alfanumérico (IN RFB 2.229/2025): evita so_numeros() do PyNFe
+                    assinador = AssinaturaA1(temp_path, self.empresa.certificado_senha)
+                    xml_inut_assinado = assinador.assinar(inut_xml)
+                    validate_signed(xml_inut_assinado, "inutilizacao")
+                    url_inut = comunicacao._get_url(modelo=modelo_sefaz, consulta="INUTILIZACAO")
+                    soap_inut = comunicacao._construir_xml_soap("NFeInutilizacao4", xml_inut_assinado)
+                    resposta = comunicacao._post(url_inut, soap_inut)
+            except FiscalValidationError as fve:
+                self._raise_fiscal_http_error(
+                    "inutilizar_numeracao",
+                    fve,
+                    {"id_empresa": self.id_empresa, "serie": serie, "inicial": numero_inicial, "final": numero_final},
                 )
             except Exception as e:
                 log_error(

@@ -277,12 +277,14 @@ class TestNFeDuplicidade539(unittest.TestCase):
         self.assertEqual(cstat, "539")
         self.assertIn("41261260276408000112550020000011521670410033", xmotivo)
 
+    @patch("app.core.service.nfe_service.validate_signed")
+    @patch("app.core.service.nfe_service.validate_pre_sign")
     @patch("app.core.service.nfe_service.settings")
     @patch("app.core.service.nfe_service.ComunicacaoSefaz")
     @patch("app.core.service.nfe_service.AssinaturaA1")
     @patch("app.core.service.nfe_service.SerializacaoXML")
     def test_emitir_nfe_rejeicao_539_via_pynfe_avanca_sequencial_e_levanta_409(
-        self, mock_serial_cls, mock_assina_cls, mock_sefaz_cls, mock_settings
+        self, mock_serial_cls, mock_assina_cls, mock_sefaz_cls, mock_settings, _mock_pre_sign, _mock_signed
     ):
         mock_settings.ENVIRONMENT = "production"
         mock_settings.RESP_TECNICO_CNPJ = None
@@ -361,12 +363,14 @@ class TestNFeDuplicidade539(unittest.TestCase):
         self.assertTrue(pedido.status_sefaz.startswith("539 -"))
         db.commit.assert_called()
 
+    @patch("app.core.service.nfe_service.validate_signed")
+    @patch("app.core.service.nfe_service.validate_pre_sign")
     @patch("app.core.service.nfe_service.settings")
     @patch("app.core.service.nfe_service.ComunicacaoSefaz")
     @patch("app.core.service.nfe_service.AssinaturaA1")
     @patch("app.core.service.nfe_service.SerializacaoXML")
     def test_emitir_nfe_rejeicao_539_de_outro_pedido_erp_avanca_e_retenta_automaticamente(
-        self, mock_serial_cls, mock_assina_cls, mock_sefaz_cls, mock_settings
+        self, mock_serial_cls, mock_assina_cls, mock_sefaz_cls, mock_settings, _mock_pre_sign, _mock_signed
     ):
         mock_settings.ENVIRONMENT = "production"
         mock_settings.RESP_TECNICO_CNPJ = None
@@ -456,12 +460,14 @@ class TestNFeDuplicidade539(unittest.TestCase):
         self.assertEqual(emp.nfe_numero_sequencial, 1154)
 
     @patch.dict("os.environ", {}, clear=True)
+    @patch("app.core.service.nfe_service.validate_signed")
+    @patch("app.core.service.nfe_service.validate_pre_sign")
     @patch("app.core.service.nfe_service.settings")
     @patch("app.core.service.nfe_service.ComunicacaoSefaz")
     @patch("app.core.service.nfe_service.AssinaturaA1")
     @patch("app.core.service.nfe_service.SerializacaoXML")
     def test_emitir_nfe_100_commita_autorizacao_e_sequencial_antes_das_integracoes(
-        self, mock_serial_cls, mock_assina_cls, mock_sefaz_cls, mock_settings
+        self, mock_serial_cls, mock_assina_cls, mock_sefaz_cls, mock_settings, _mock_pre_sign, _mock_signed
     ):
         mock_settings.ENVIRONMENT = "production"
         mock_settings.RESP_TECNICO_CNPJ = None

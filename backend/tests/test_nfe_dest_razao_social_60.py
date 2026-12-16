@@ -191,6 +191,26 @@ class TestNFeDestRazaoSocial60(unittest.TestCase):
         captured = {}
 
         def fake_assinar(root):
+            ds_ns = "http://www.w3.org/2000/09/xmldsig#"
+            ref_id = ""
+            for child in root:
+                if isinstance(child.tag, str) and child.get("Id"):
+                    ref_id = f"#{child.get('Id')}"
+                    break
+            sig = etree.SubElement(root, f"{{{ds_ns}}}Signature", nsmap={"ds": ds_ns})
+            si = etree.SubElement(sig, f"{{{ds_ns}}}SignedInfo")
+            etree.SubElement(si, f"{{{ds_ns}}}CanonicalizationMethod", Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315")
+            etree.SubElement(si, f"{{{ds_ns}}}SignatureMethod", Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1")
+            ref = etree.SubElement(si, f"{{{ds_ns}}}Reference", URI=ref_id or "#NFe0")
+            trs = etree.SubElement(ref, f"{{{ds_ns}}}Transforms")
+            etree.SubElement(trs, f"{{{ds_ns}}}Transform", Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature")
+            etree.SubElement(trs, f"{{{ds_ns}}}Transform", Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315")
+            etree.SubElement(ref, f"{{{ds_ns}}}DigestMethod", Algorithm="http://www.w3.org/2000/09/xmldsig#sha1")
+            etree.SubElement(ref, f"{{{ds_ns}}}DigestValue").text = "2jmj7l5rSw0yVb/vlWAYkK/YBwk="
+            etree.SubElement(sig, f"{{{ds_ns}}}SignatureValue").text = "SGVsbG8gd29ybGQ="
+            ki = etree.SubElement(sig, f"{{{ds_ns}}}KeyInfo")
+            x509 = etree.SubElement(ki, f"{{{ds_ns}}}X509Data")
+            etree.SubElement(x509, f"{{{ds_ns}}}X509Certificate").text = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA"
             captured["root"] = root
             return root
 
