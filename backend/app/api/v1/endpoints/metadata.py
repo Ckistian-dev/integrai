@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from app.api.dependencies import get_current_active_user
 from app.core.db import models
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from sqlalchemy.sql.type_api import TypeEngine
 from sqlalchemy import String, Integer, Boolean, Numeric, Date, DateTime, JSON, LargeBinary, Enum as SQLAlchemyEnum
 from sqlalchemy.sql.elements import ClauseElement
@@ -32,6 +32,76 @@ def get_field_label(col_name: str) -> str:
 
 # Campos que não devem aparecer no formulário do frontend
 SKIPPED_FIELDS = ["id_empresa", "id"]
+
+# Metadados fiscais (limites estritos de código/documento vs. limites informativos de truncamento no XML SEFAZ)
+_ADDRESS_FISCAL_METADATA: Dict[str, Dict[str, Any]] = {
+    "cep": {"max_length": 9, "fiscal_sanitize": True},
+    "cidade_ibge": {"max_length": 7, "fiscal_sanitize": True},
+    "logradouro": {"xml_max_length": 60, "fiscal_sanitize": True},
+    "bairro": {"xml_max_length": 60, "fiscal_sanitize": True},
+    "cidade": {"xml_max_length": 60, "fiscal_sanitize": True},
+    "numero": {"xml_max_length": 60, "fiscal_sanitize": True},
+    "complemento": {"xml_max_length": 60, "fiscal_sanitize": True},
+}
+
+FISCAL_METADATA_MAP: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "cadastros": {
+        **_ADDRESS_FISCAL_METADATA,
+        "cpf_cnpj": {"max_length": 18, "fiscal_sanitize": True},
+        "id_estrangeiro": {"max_length": 20, "fiscal_sanitize": True},
+        "nome_razao": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "fantasia": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "email": {"max_length": 60, "fiscal_sanitize": True},
+        "inscricao_estadual": {"fiscal_sanitize": True},
+        "telefone": {"fiscal_sanitize": True},
+        "celular": {"fiscal_sanitize": True},
+        "codigo_pais": {"max_length": 4, "fiscal_sanitize": True},
+        "nome_pais": {"xml_max_length": 60, "fiscal_sanitize": True},
+    },
+    "empresas": {
+        **_ADDRESS_FISCAL_METADATA,
+        "cnpj": {"max_length": 18, "fiscal_sanitize": True},
+        "razao": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "fantasia": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "inscricao_estadual": {"fiscal_sanitize": True},
+        "inscricao_municipal": {"xml_max_length": 15, "fiscal_sanitize": True},
+        "cnae": {"fiscal_sanitize": True},
+        "telefone": {"fiscal_sanitize": True},
+    },
+    "produtos": {
+        "sku": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "gtin": {"fiscal_sanitize": True},
+        "descricao": {"xml_max_length": 120, "fiscal_sanitize": True},
+        "ncm": {"max_length": 10, "fiscal_sanitize": True},
+        "cest": {"max_length": 9, "fiscal_sanitize": True},
+        "cnpj_fabricante": {"max_length": 18, "fiscal_sanitize": True},
+    },
+    "pedidos": {
+        "endereco_cep": {"max_length": 9, "fiscal_sanitize": True},
+        "endereco_logradouro": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "endereco_bairro": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "endereco_cidade": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "endereco_numero": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "endereco_complemento": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "veiculo_placa": {"max_length": 8, "fiscal_sanitize": True},
+        "veiculo_antt": {"max_length": 20, "fiscal_sanitize": True},
+        "volumes_especie": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "volumes_marca": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "volumes_numeracao": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "observacao": {"fiscal_sanitize": True},
+        "observacoes_nf": {"xml_max_length": 5000, "fiscal_sanitize": True},
+    },
+    "nfe_inutilizacoes": {
+        "justificativa": {"max_length": 255, "fiscal_sanitize": True},
+    },
+    "processos_importacao": {
+        "numero_di": {"max_length": 15, "fiscal_sanitize": True},
+        "local_desembaraco": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "cnpj_terceiro": {"max_length": 18, "fiscal_sanitize": True},
+        "codigo_exportador": {"xml_max_length": 60, "fiscal_sanitize": True},
+        "observacoes": {"fiscal_sanitize": True},
+    },
+}
 
 def get_format_mask(col_name: str, col_type: TypeEngine) -> Optional[str]:
     # Converte para minúsculas para facilitar a comparação
@@ -197,6 +267,7 @@ def get_model_metadata(model_name: str, current_user: models.Usuario = Depends(g
             )
         )
     fields: List[FieldMetadata] = []
+    model_fiscal_map = FISCAL_METADATA_MAP.get(model_name, {})
     
     
 
@@ -324,6 +395,11 @@ def get_model_metadata(model_name: str, current_user: models.Usuario = Depends(g
                 ui_type = "password"
 
             # --- 3. CRIA O FIELDMETADATA (com a aba) ---
+            fiscal_hints = model_fiscal_map.get(col.name, {})
+            max_length = col.info.get('max_length', fiscal_hints.get('max_length'))
+            xml_max_length = col.info.get('xml_max_length', fiscal_hints.get('xml_max_length'))
+            fiscal_sanitize = col.info.get('fiscal_sanitize', fiscal_hints.get('fiscal_sanitize'))
+
             field = FieldMetadata(
                 name=col.name,
                 label=label,
@@ -341,7 +417,10 @@ def get_model_metadata(model_name: str, current_user: models.Usuario = Depends(g
                 col_span=col_span,
                 read_only=read_only,
                 visible=visible,
-                ui_type=ui_type
+                ui_type=ui_type,
+                max_length=max_length,
+                xml_max_length=xml_max_length,
+                fiscal_sanitize=fiscal_sanitize,
             )
             fields.append(field)
             
