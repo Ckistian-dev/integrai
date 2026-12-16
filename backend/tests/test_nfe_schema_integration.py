@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import unittest
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -752,6 +754,187 @@ class TestNFeSchemaIntegration(unittest.TestCase):
         self.assertEqual(len(added), 1)
         self.assertEqual(added[0].nome_razao, "")
         self.assertNotIn("root:", added[0].nome_razao)
+
+    def test_emitir_nfe_alnum_cnpj_computes_csrt_with_restored_key_and_restores_resptec_cnpj(self):
+        emp = _make_empresa(cnpj="12ABC345000190", ambiente=1)
+        cli = _make_cliente(cpf_cnpj="98XYZ765000110")
+        prod = _make_produto()
+        pedido = _make_pedido(cli)
+        pedido.status_sefaz = None
+        pedido.xml_autorizado = None
+        pedido.chave_acesso = None
+        service, _ = self._build_service(emp, pedido, prod)
+
+        csrt_secret = "SEGREDO-CSRT-2026"
+        resp_100 = etree.fromstring(
+            f'<retEnviNFe xmlns="{NFE_NS}">'
+            "  <cStat>100</cStat>"
+            "  <xMotivo>Autorizado o uso da NF-e</xMotivo>"
+            '  <protNFe versao="4.00"><infProt>'
+            "    <chNFe>41261212ABC345000190550020000011521999999990</chNFe>"
+            "    <nProt>141260000000999</nProt>"
+            "    <dhRecbto>2026-12-16T12:00:00-03:00</dhRecbto>"
+            "    <cStat>100</cStat>"
+            "    <xMotivo>Autorizado o uso da NF-e</xMotivo>"
+            "  </infProt></protNFe>"
+            "</retEnviNFe>"
+        )
+
+        with patch.dict("os.environ", {}, clear=True), \
+             patch("app.core.service.nfe_service.settings") as mock_settings, \
+             patch("app.core.service.nfe_service.AssinaturaA1") as mock_assina_cls, \
+             patch("app.core.service.nfe_service.ComunicacaoSefaz") as mock_sefaz_cls:
+            mock_settings.ENVIRONMENT = "production"
+            mock_settings.RESP_TECNICO_CNPJ = "11XYZ222000180"
+            mock_settings.RESP_TECNICO_CONTATO = "Suporte Talatto"
+            mock_settings.RESP_TECNICO_EMAIL = "suporte@talatto.com.br"
+            mock_settings.RESP_TECNICO_FONE = "4133334444"
+            mock_settings.RESP_TECNICO_ID_CSRT_PRODUCAO = "01"
+            mock_settings.RESP_TECNICO_CSRT_PRODUCAO = csrt_secret
+            mock_settings.RESP_TECNICO_ID_CSRT = None
+            mock_settings.RESP_TECNICO_CSRT = None
+            mock_assina_cls.return_value.assinar.side_effect = _attach_stub_signature
+            mock_sefaz_cls.return_value.autorizacao.return_value = (0, resp_100)
+
+            res = service.emitir_nfe(1170)
+
+        self.assertTrue(res["success"])
+        proc_root = etree.fromstring(res["xml"].encode("utf-8"))
+        nfe_elem = proc_root.find(f"{{{NFE_NS}}}NFe")
+        validate_signed(nfe_elem, "nfe")
+
+        inf_nfe_id = nfe_elem.find(f"{{{NFE_NS}}}infNFe").get("Id")
+        chave_final = inf_nfe_id.replace("NFe", "")
+        self.assertIn("12ABC345000190", chave_final)
+
+        expected_hash = base64.b64encode(
+            hashlib.sha1((csrt_secret + chave_final).encode("utf-8")).digest()
+        ).decode("utf-8")
+        actual_hash = nfe_elem.xpath(".//ns:infRespTec/ns:hashCSRT/text()", namespaces=NS)[0]
+        self.assertEqual(actual_hash, expected_hash)
+        self.assertEqual(
+            nfe_elem.xpath(".//ns:infRespTec/ns:CNPJ/text()", namespaces=NS)[0],
+            "11XYZ222000180",
+        )
+
+        # Also verify _restore_alphanumeric_cnpjs_nfe restores <CPF> -> <CNPJ> on infRespTec
+        stub = etree.fromstring(
+            f'<NFe xmlns="{NFE_NS}"><infNFe Id="NFe{CHAVE_SAMPLE}">'
+            "<emit><CNPJ>60276408000112</CNPJ></emit>"
+            "<infRespTec><CPF>11222000180</CPF></infRespTec>"
+            "</infNFe></NFe>"
+        )
+        service._restore_alphanumeric_cnpjs_nfe(
+            stub,
+            emit_cnpj="60276408000112",
+            resp_tec_cnpj="11XYZ222000180",
+        )
+        self.assertEqual(
+            stub.xpath(".//ns:infRespTec/ns:CNPJ/text()", namespaces=NS)[0],
+            "11XYZ222000180",
+        )
+
+    def test_manifestar_ciencia_raises_502_on_unexpected_payload_and_parses_tuple_bytes(self):
+        emp = _make_empresa(ambiente=2)
+        nota = MagicMock(spec=models.NotaFiscalRecebida)
+        nota.id_sequencial = 50
+        nota.chave_acesso = CHAVE_SAMPLE
+        nota.situacao_manifestacao = "Recebido"
+
+        db = MagicMock()
+
+        def q_found(model_cls):
+            q = MagicMock()
+            q.filter.return_value.first.return_value = nota if model_cls is models.NotaFiscalRecebida else emp
+            return q
+
+        db.query.side_effect = q_found
+        service = NFeService(db, id_empresa=3)
+        service.empresa = emp
+        service._get_certificado_path = MagicMock(return_value="C:/tmp/fake_cert.pfx")
+
+        for bad_payload in (None, "unexpected", (0, None), (0, b"<broken")):
+            with patch("app.core.service.nfe_service.AssinaturaA1") as mock_assina_cls, \
+                 patch("app.core.service.nfe_service.ComunicacaoSefaz") as mock_sefaz_cls:
+                mock_assina_cls.return_value.assinar.side_effect = _attach_stub_signature
+                mock_sefaz_cls.return_value.evento.return_value = bad_payload
+
+                with self.assertRaises(HTTPException) as ctx:
+                    service.manifestar_ciencia(50)
+
+            self.assertEqual(ctx.exception.status_code, 502)
+            self.assertEqual(nota.situacao_manifestacao, "Recebido")
+            db.commit.assert_not_called()
+
+        # Tuple with raw XML bytes -> parses safely and commits
+        resp_135_bytes = (
+            f'<retEnvEvento xmlns="{NFE_NS}" versao="1.00">'
+            "  <cStat>128</cStat>"
+            '  <retEvento versao="1.00"><infEvento>'
+            "    <cStat>135</cStat>"
+            "    <xMotivo>Evento registrado e vinculado a NF-e</xMotivo>"
+            "  </infEvento></retEvento>"
+            "</retEnvEvento>"
+        ).encode("utf-8")
+
+        with patch("app.core.service.nfe_service.AssinaturaA1") as mock_assina_cls, \
+             patch("app.core.service.nfe_service.ComunicacaoSefaz") as mock_sefaz_cls:
+            mock_assina_cls.return_value.assinar.side_effect = _attach_stub_signature
+            mock_sefaz_cls.return_value.evento.return_value = (0, resp_135_bytes)
+
+            res = service.manifestar_ciencia(50)
+
+        self.assertTrue(res["success"])
+        self.assertEqual(nota.situacao_manifestacao, "Ciencia Realizada")
+        db.commit.assert_called_once()
+
+    def test_inject_di_tags_sanitizes_dirty_di_dict_fields(self):
+        db = MagicMock()
+        service = NFeService(db, id_empresa=3)
+        root = etree.fromstring(
+            f'<NFe xmlns="{NFE_NS}"><infNFe><det nItem="1"><prod>'
+            "<cProd>1</cProd><indTot>1</indTot>"
+            "</prod></det></infNFe></NFe>"
+        )
+        dirty_di = {
+            1: {
+                "nDI": " 26/0123456-7\n\t" + ("X" * 20),
+                "dDI": "2026-12-01",
+                "xLocDesemb": "  Porto\r\nde\tParanaguá\xa0🚀  " + ("L" * 60),
+                "UFDesemb": " pr ",
+                "dDesemb": "2026-12-02",
+                "tpViaTransp": "1",
+                "vAFRMM": "10.00",
+                "tpIntermedio": "2",
+                "CNPJ": "12.abc.345/0001-90",
+                "UFTerceiro": " sp ",
+                "cExportador": " EXP\n01\xa0🔥 " + ("E" * 60),
+                "adicoes": [
+                    {
+                        "nAdicao": 1,
+                        "nSeqAdic": 1,
+                        "cFabricante": " FAB\t01😀 " + ("F" * 60),
+                        "nDraw": " 2026\n0001\t" + ("D" * 25),
+                    }
+                ],
+            }
+        }
+        service._inject_di_tags(root, dirty_di)
+        di = root.find(f".//{{{NFE_NS}}}DI")
+        self.assertIsNotNone(di)
+        self.assertLessEqual(len(di.findtext(f"{{{NFE_NS}}}nDI")), 15)
+        self.assertNotIn("\n", di.findtext(f"{{{NFE_NS}}}nDI"))
+        self.assertLessEqual(len(di.findtext(f"{{{NFE_NS}}}xLocDesemb")), 60)
+        self.assertNotIn("🚀", di.findtext(f"{{{NFE_NS}}}xLocDesemb"))
+        self.assertEqual(di.findtext(f"{{{NFE_NS}}}UFDesemb"), "PR")
+        self.assertEqual(di.findtext(f"{{{NFE_NS}}}CNPJ"), "12ABC345000190")
+        self.assertEqual(di.findtext(f"{{{NFE_NS}}}UFTerceiro"), "SP")
+        self.assertLessEqual(len(di.findtext(f"{{{NFE_NS}}}cExportador")), 60)
+        self.assertNotIn("🔥", di.findtext(f"{{{NFE_NS}}}cExportador"))
+        adi = di.find(f"{{{NFE_NS}}}adi")
+        self.assertLessEqual(len(adi.findtext(f"{{{NFE_NS}}}cFabricante")), 60)
+        self.assertNotIn("😀", adi.findtext(f"{{{NFE_NS}}}cFabricante"))
+        self.assertLessEqual(len(adi.findtext(f"{{{NFE_NS}}}nDraw")), 20)
 
 
 if __name__ == "__main__":

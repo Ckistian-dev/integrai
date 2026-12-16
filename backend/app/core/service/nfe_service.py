@@ -335,6 +335,7 @@ class NFeService:
         emit_cnpj: str,
         dest_cnpj: Optional[str] = None,
         transp_cnpj: Optional[str] = None,
+        resp_tec_cnpj: Optional[str] = None,
     ) -> None:
         ns_uri = "http://www.portalfiscal.inf.br/nfe"
         ns_nfe = {"ns": ns_uri}
@@ -369,6 +370,7 @@ class NFeService:
 
         _ensure_cnpj_tag(root.xpath(".//ns:dest", namespaces=ns_nfe), dest_cnpj)
         _ensure_cnpj_tag(root.xpath(".//ns:transp/ns:transporta", namespaces=ns_nfe), transp_cnpj)
+        _ensure_cnpj_tag(root.xpath(".//ns:infRespTec", namespaces=ns_nfe), resp_tec_cnpj)
 
     @staticmethod
     def _fix_event_xml_after_serialize(
@@ -2660,7 +2662,7 @@ class NFeService:
                  
                  uf_rules = padrao_uf.get(uf_cliente, {})
                  if uf_rules.get('ie_st'):
-                     iest_especifico = self._limpar_formatacao(uf_rules['ie_st'])
+                     iest_especifico = only_alnum_upper(uf_rules['ie_st'], max_len=14)
 
             # Se encontrou uma regra e ela tem descrição, usa ela!
             if regra_para_header and regra_para_header.descricao:
@@ -3946,8 +3948,10 @@ class NFeService:
             if not csrt_atual:
                 csrt_atual = getattr(settings, "RESP_TECNICO_CSRT", None)
 
+            resp_tec_cnpj_for_xml = None
             if settings.RESP_TECNICO_CNPJ:
                 resp_cnpj = only_alnum_upper(settings.RESP_TECNICO_CNPJ, max_len=14)
+                resp_tec_cnpj_for_xml = resp_cnpj
                 resp_contato = sanitize_sefaz_field(
                     getattr(settings, "RESP_TECNICO_CONTATO", "") or "",
                     "xContato",
@@ -4020,7 +4024,7 @@ class NFeService:
                     root, 
                     ibscbs_data_injection, 
                     totais_ibscbs, 
-                    self._limpar_formatacao(self.empresa.cidade_ibge)
+                    emp_ibge_clean
                 )
 
             # [NOVO] INJEÇÃO DO DFeReferenciado POR ITEM (NT 2025.002 / RTC - Regra VC02-14)
@@ -4081,61 +4085,7 @@ class NFeService:
                 print(f"DEBUG: ERRO ao injetar vTotTrib: {str(e)}")
 
             # ==============================================================================
-            # 3. LÓGICA CSRT (Apenas cálculo e inserção, SEM sanitização ainda)
-            # ==============================================================================
-            if csrt_atual and id_csrt_atual:
-                try:
-                    from lxml.etree import QName
-                    ns_uri = 'http://www.portalfiscal.inf.br/nfe'
-                    inf_nfe = None
-
-                    # Busca robusta pelo elemento infNFe
-                    if root.get('Id') and root.get('Id').startswith('NFe'):
-                        inf_nfe = root
-                    else:
-                        for element in root.iter():
-                            if element.get('Id') and element.get('Id').startswith('NFe'):
-                                inf_nfe = element
-                                break
-
-                    if inf_nfe is not None:
-                        inf_resp_tec = None
-                        for child in inf_nfe:
-                            if QName(child).localname == 'infRespTec':
-                                inf_resp_tec = child
-                                break
-                        
-                        if inf_resp_tec is not None:
-                            has_csrt = False
-                            for child in inf_resp_tec:
-                                if QName(child).localname == 'idCSRT':
-                                    has_csrt = True
-                                    break
-                            
-                            if not has_csrt:
-                                # Calcula Hash
-                                chave_id = inf_nfe.get('Id')
-                                chave_acesso = chave_id.replace('NFe', '')
-                                
-                                csrt_value = csrt_atual
-                                concat_str = csrt_value + chave_acesso
-                                hash_bytes = hashlib.sha1(concat_str.encode('utf-8')).digest()
-                                hash_csrt = base64.b64encode(hash_bytes).decode('utf-8')
-                                
-                                # Insere os elementos
-                                id_elem = etree.SubElement(inf_resp_tec, f'{{{ns_uri}}}idCSRT')
-                                id_elem.text = id_csrt_atual
-                                
-                                hash_elem = etree.SubElement(inf_resp_tec, f'{{{ns_uri}}}hashCSRT')
-                                hash_elem.text = hash_csrt
-                                print(f"DEBUG: CSRT calculado e injetado.")
-                except Exception as e:
-                    print(f"Erro Crítico ao injetar CSRT: {e}")
-
-            # ==============================================================================
-            # 4. SANITIZAÇÃO FINAL (VIA RECONSTRUÇÃO RECURSIVA - CORREÇÃO DEFINITIVA)
-            # Abandona XSLT/Regex e reconstrói a árvore limpa nó a nó.
-            # Corrige erros: 298 (Assinatura) e "Attribute xmlns redefined"
+            # 3. SANITIZAÇÃO FINAL E RESTAURAÇÃO ALFANUMÉRICA ANTES DE TAGS DEPENDENTES DA CHAVE
             # ==============================================================================
             try:
                 def clean_recursive(node):
@@ -4172,6 +4122,7 @@ class NFeService:
                     emit_cnpj=emp_cnpj_clean,
                     dest_cnpj=dest_cnpj_for_xml,
                     transp_cnpj=transp_cnpj_for_xml,
+                    resp_tec_cnpj=resp_tec_cnpj_for_xml,
                 )
 
                 # debug visual opcional
@@ -4184,6 +4135,58 @@ class NFeService:
                 import traceback
                 traceback.print_exc()
                 # Mantemos o objeto 'root' original para tentar enviar, mas avisamos no log.
+
+            # ==============================================================================
+            # 4. LÓGICA CSRT (Calculada após restauração da chave alfanumérica / cDV)
+            # ==============================================================================
+            if csrt_atual and id_csrt_atual:
+                try:
+                    from lxml.etree import QName
+                    ns_uri = 'http://www.portalfiscal.inf.br/nfe'
+                    inf_nfe = None
+
+                    # Busca robusta pelo elemento infNFe
+                    if root.get('Id') and root.get('Id').startswith('NFe'):
+                        inf_nfe = root
+                    else:
+                        for element in root.iter():
+                            if element.get('Id') and element.get('Id').startswith('NFe'):
+                                inf_nfe = element
+                                break
+
+                    if inf_nfe is not None:
+                        inf_resp_tec = None
+                        for child in inf_nfe:
+                            if QName(child).localname == 'infRespTec':
+                                inf_resp_tec = child
+                                break
+                        
+                        if inf_resp_tec is not None:
+                            has_csrt = False
+                            for child in inf_resp_tec:
+                                if QName(child).localname == 'idCSRT':
+                                    has_csrt = True
+                                    break
+                            
+                            if not has_csrt:
+                                # Calcula Hash usando a chave já restaurada (CNPJ alfanumérico + cDV recalculado)
+                                chave_id = inf_nfe.get('Id')
+                                chave_acesso = chave_id.replace('NFe', '')
+                                
+                                csrt_value = csrt_atual
+                                concat_str = csrt_value + chave_acesso
+                                hash_bytes = hashlib.sha1(concat_str.encode('utf-8')).digest()
+                                hash_csrt = base64.b64encode(hash_bytes).decode('utf-8')
+                                
+                                # Insere os elementos
+                                id_elem = etree.SubElement(inf_resp_tec, f'{{{ns_uri}}}idCSRT')
+                                id_elem.text = id_csrt_atual
+                                
+                                hash_elem = etree.SubElement(inf_resp_tec, f'{{{ns_uri}}}hashCSRT')
+                                hash_elem.text = hash_csrt
+                                print(f"DEBUG: CSRT calculado e injetado.")
+                except Exception as e:
+                    print(f"Erro Crítico ao injetar CSRT: {e}")
 
             # ==============================================================================
             # 5. VALIDAÇÃO PREVENTIVA XSD, ASSINATURA E ENVIO
@@ -5130,38 +5133,41 @@ class NFeService:
                 prod.remove(old_di)
 
             di_el = etree.Element(f"{{{ns_uri}}}DI")
-            etree.SubElement(di_el, f"{{{ns_uri}}}nDI").text = str(di_info.get('nDI', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}nDI").text = sanitize_sefaz_field(di_info.get('nDI', ''), "nDI")
             etree.SubElement(di_el, f"{{{ns_uri}}}dDI").text = str(di_info.get('dDI', ''))
-            etree.SubElement(di_el, f"{{{ns_uri}}}xLocDesemb").text = str(di_info.get('xLocDesemb', ''))
-            etree.SubElement(di_el, f"{{{ns_uri}}}UFDesemb").text = str(di_info.get('UFDesemb', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}xLocDesemb").text = sanitize_sefaz_field(di_info.get('xLocDesemb', ''), "xLocDesemb")
+            etree.SubElement(di_el, f"{{{ns_uri}}}UFDesemb").text = sanitize_sefaz_text(di_info.get('UFDesemb', ''), max_len=2).upper()
             etree.SubElement(di_el, f"{{{ns_uri}}}dDesemb").text = str(di_info.get('dDesemb', ''))
             tp_via = str(di_info.get('tpViaTransp', '1'))
             etree.SubElement(di_el, f"{{{ns_uri}}}tpViaTransp").text = tp_via
 
-            v_afrmm = Decimal(str(di_info.get('vAFRMM', '0') or '0'))
+            v_afrmm = safe_decimal(di_info.get('vAFRMM', '0') or '0')
             if v_afrmm > 0 or tp_via == '1':
                 etree.SubElement(di_el, f"{{{ns_uri}}}vAFRMM").text = f"{v_afrmm:.2f}"
 
             tp_inter = str(di_info.get('tpIntermedio', '1'))
             etree.SubElement(di_el, f"{{{ns_uri}}}tpIntermedio").text = tp_inter
             if tp_inter in ('2', '3'):
-                if di_info.get('CNPJ'):
-                    etree.SubElement(di_el, f"{{{ns_uri}}}CNPJ").text = str(di_info['CNPJ'])
-                if di_info.get('UFTerceiro'):
-                    etree.SubElement(di_el, f"{{{ns_uri}}}UFTerceiro").text = str(di_info['UFTerceiro'])
+                cnpj_terceiro = only_alnum_upper(di_info.get('CNPJ', ''), max_len=14)
+                if cnpj_terceiro:
+                    etree.SubElement(di_el, f"{{{ns_uri}}}CNPJ").text = cnpj_terceiro
+                uf_terceiro = sanitize_sefaz_text(di_info.get('UFTerceiro', ''), max_len=2).upper()
+                if uf_terceiro:
+                    etree.SubElement(di_el, f"{{{ns_uri}}}UFTerceiro").text = uf_terceiro
 
-            etree.SubElement(di_el, f"{{{ns_uri}}}cExportador").text = str(di_info.get('cExportador', ''))
+            etree.SubElement(di_el, f"{{{ns_uri}}}cExportador").text = sanitize_sefaz_field(di_info.get('cExportador', ''), "cExportador")
 
             for adi_info in (di_info.get('adicoes') or []):
                 adi_el = etree.SubElement(di_el, f"{{{ns_uri}}}adi")
                 etree.SubElement(adi_el, f"{{{ns_uri}}}nAdicao").text = str(adi_info.get('nAdicao', 1))
                 etree.SubElement(adi_el, f"{{{ns_uri}}}nSeqAdic").text = str(adi_info.get('nSeqAdic', 1))
-                etree.SubElement(adi_el, f"{{{ns_uri}}}cFabricante").text = str(adi_info.get('cFabricante', ''))
-                v_desc_di = Decimal(str(adi_info.get('vDescDI', '0') or '0'))
+                etree.SubElement(adi_el, f"{{{ns_uri}}}cFabricante").text = sanitize_sefaz_field(adi_info.get('cFabricante', ''), "cFabricante")
+                v_desc_di = safe_decimal(adi_info.get('vDescDI', '0') or '0')
                 if v_desc_di > 0:
                     etree.SubElement(adi_el, f"{{{ns_uri}}}vDescDI").text = f"{v_desc_di:.2f}"
-                if adi_info.get('nDraw'):
-                    etree.SubElement(adi_el, f"{{{ns_uri}}}nDraw").text = str(adi_info['nDraw'])
+                n_draw = sanitize_sefaz_field(adi_info.get('nDraw', ''), "nDraw")
+                if n_draw:
+                    etree.SubElement(adi_el, f"{{{ns_uri}}}nDraw").text = n_draw
 
             # Posiciona imediatamente após <indTot>
             insert_pos = len(prod)
@@ -5958,8 +5964,15 @@ class NFeService:
 
             xml_resp = None
             if isinstance(resp, tuple):
-                if resp[0] == 0:
-                    xml_resp = resp[1]
+                if len(resp) >= 2 and resp[0] == 0:
+                    raw_resp = resp[1]
+                    if isinstance(raw_resp, etree._Element):
+                        xml_resp = raw_resp
+                    elif isinstance(raw_resp, (bytes, str)):
+                        try:
+                            xml_resp = safe_xml_fromstring(raw_resp)
+                        except Exception as e:
+                            raise HTTPException(status_code=502, detail=f"Erro ao ler XML de retorno da SEFAZ: {str(e)}")
                 else:
                     raise HTTPException(status_code=400, detail=f"Erro na comunicação SEFAZ: {resp}")
             elif hasattr(resp, 'status_code'):
@@ -5972,35 +5985,39 @@ class NFeService:
                     raise HTTPException(status_code=502, detail=f"Erro HTTP SEFAZ: {resp.status_code}")
             elif isinstance(resp, etree._Element):
                 xml_resp = resp
+            else:
+                raise HTTPException(status_code=502, detail="Formato de retorno desconhecido da SEFAZ.")
 
-            if xml_resp is not None:
-                ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
-                cStat_nodes = xml_resp.xpath('//ns:cStat', namespaces=ns) or xml_resp.xpath('//*[local-name()="cStat"]')
-                xMotivo_nodes = xml_resp.xpath('//ns:xMotivo', namespaces=ns) or xml_resp.xpath('//*[local-name()="xMotivo"]')
-                cStat = (cStat_nodes[0].text or '').strip() if cStat_nodes and cStat_nodes[0].text else ''
-                xMotivo = (xMotivo_nodes[0].text or '').strip() if xMotivo_nodes and xMotivo_nodes[0].text else 'Sem motivo'
+            if xml_resp is None:
+                raise HTTPException(status_code=502, detail="Formato de retorno desconhecido da SEFAZ.")
 
-                if cStat == '128':
-                    cStat_evt = (
-                        xml_resp.xpath('//ns:retEvento/ns:infEvento/ns:cStat', namespaces=ns)
-                        or xml_resp.xpath('//*[local-name()="retEvento"]/*[local-name()="infEvento"]/*[local-name()="cStat"]')
-                    )
-                    xMot_evt = (
-                        xml_resp.xpath('//ns:retEvento/ns:infEvento/ns:xMotivo', namespaces=ns)
-                        or xml_resp.xpath('//*[local-name()="retEvento"]/*[local-name()="infEvento"]/*[local-name()="xMotivo"]')
-                    )
-                    if cStat_evt and cStat_evt[0].text:
-                        cStat = cStat_evt[0].text.strip()
-                    if xMot_evt and xMot_evt[0].text:
-                        xMotivo = xMot_evt[0].text.strip()
+            ns = {'ns': 'http://www.portalfiscal.inf.br/nfe'}
+            cStat_nodes = xml_resp.xpath('//ns:cStat', namespaces=ns) or xml_resp.xpath('//*[local-name()="cStat"]')
+            xMotivo_nodes = xml_resp.xpath('//ns:xMotivo', namespaces=ns) or xml_resp.xpath('//*[local-name()="xMotivo"]')
+            cStat = (cStat_nodes[0].text or '').strip() if cStat_nodes and cStat_nodes[0].text else ''
+            xMotivo = (xMotivo_nodes[0].text or '').strip() if xMotivo_nodes and xMotivo_nodes[0].text else 'Sem motivo'
 
-                if cStat not in ('135', '136'):
-                    log_warning(
-                        "DFE", "nfe_service", "manifestar_ciencia", DfeErrorCode.MANIFESTACAO_FAILED,
-                        f"SEFAZ rejeitou manifestação de ciência: cStat={cStat} - {xMotivo}",
-                        {"nota_id": nota_id, "chave": nota.chave_acesso, "cstat": cStat},
-                    )
-                    raise HTTPException(status_code=400, detail=f"{cStat} - {xMotivo}" if cStat else xMotivo)
+            if cStat == '128':
+                cStat_evt = (
+                    xml_resp.xpath('//ns:retEvento/ns:infEvento/ns:cStat', namespaces=ns)
+                    or xml_resp.xpath('//*[local-name()="retEvento"]/*[local-name()="infEvento"]/*[local-name()="cStat"]')
+                )
+                xMot_evt = (
+                    xml_resp.xpath('//ns:retEvento/ns:infEvento/ns:xMotivo', namespaces=ns)
+                    or xml_resp.xpath('//*[local-name()="retEvento"]/*[local-name()="infEvento"]/*[local-name()="xMotivo"]')
+                )
+                if cStat_evt and cStat_evt[0].text:
+                    cStat = cStat_evt[0].text.strip()
+                if xMot_evt and xMot_evt[0].text:
+                    xMotivo = xMot_evt[0].text.strip()
+
+            if cStat not in ('135', '136'):
+                log_warning(
+                    "DFE", "nfe_service", "manifestar_ciencia", DfeErrorCode.MANIFESTACAO_FAILED,
+                    f"SEFAZ rejeitou manifestação de ciência: cStat={cStat} - {xMotivo}",
+                    {"nota_id": nota_id, "chave": nota.chave_acesso, "cstat": cStat},
+                )
+                raise HTTPException(status_code=400, detail=f"{cStat} - {xMotivo}" if cStat else xMotivo)
 
             nota.situacao_manifestacao = "Ciencia Realizada"
             self.db.commit()
