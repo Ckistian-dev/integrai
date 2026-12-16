@@ -13,7 +13,6 @@ from lxml import etree
 from app.fiscal.exceptions import FiscalSchemaValidationError
 
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
-NFE_NS = "http://www.portalfiscal.inf.br/nfe"
 DS_NS = "http://www.w3.org/2000/09/xmldsig#"
 
 DocType = Literal["nfe", "enviNFe", "cce", "cancelamento", "manifestacao", "inutilizacao"]
@@ -171,6 +170,7 @@ TAG_LABELS_PT: dict[str, str] = {
 }
 
 _SCHEMA_CACHE: dict[str, etree.XMLSchema] = {}
+_SCHEMA_VALIDATE_LOCKS: dict[str, threading.Lock] = {}
 _SCHEMA_LOCK = threading.Lock()
 
 _ELEMENT_TAG_RE = re.compile(r"Element '(?:\{[^}]+\})?([^']+)'(?:, attribute '([^']+)')?:\s*(.*)", re.DOTALL)
@@ -222,7 +222,7 @@ def _truncate_value(val: str, limit: int = 80) -> str:
     return compact[: limit - 3] + "..."
 
 
-def _get_schema(doc_type: DocType, root_localname: str) -> etree.XMLSchema:
+def _get_schema_and_lock(doc_type: DocType, root_localname: str) -> tuple[etree.XMLSchema, threading.Lock]:
     if doc_type not in _DEFAULT_DOC_SCHEMA:
         raise ValueError(f"Tipo de documento fiscal não suportado para validação XSD: {doc_type}")
 
@@ -231,7 +231,7 @@ def _get_schema(doc_type: DocType, root_localname: str) -> etree.XMLSchema:
     with _SCHEMA_LOCK:
         cached = _SCHEMA_CACHE.get(filename)
         if cached is not None:
-            return cached
+            return cached, _SCHEMA_VALIDATE_LOCKS[filename]
 
         xsd_path = SCHEMA_DIR / filename
         if not xsd_path.is_file():
@@ -240,8 +240,10 @@ def _get_schema(doc_type: DocType, root_localname: str) -> etree.XMLSchema:
         parser = etree.XMLParser(resolve_entities=False, no_network=True)
         xsd_doc = etree.parse(str(xsd_path), parser)
         schema = etree.XMLSchema(xsd_doc)
+        validate_lock = threading.Lock()
         _SCHEMA_CACHE[filename] = schema
-        return schema
+        _SCHEMA_VALIDATE_LOCKS[filename] = validate_lock
+        return schema, validate_lock
 
 
 def _build_stub_signature(ref_uri: str) -> etree._Element:
@@ -335,8 +337,6 @@ def _translate_single_error(err: Any) -> dict[str, Any]:
     label = _label_for_tag(tag)
     if attr_name:
         label = f"{label} (atributo {attr_name})"
-
-    invalid_value: Optional[str] = None
 
     m_min = _MINLENGTH_RE.search(detail)
     if m_min:
@@ -497,9 +497,14 @@ def format_xsd_errors(error_log: Iterable[Any]) -> tuple[str, list[dict[str, Any
 
 
 def _run_schema_validation(xml_elem: etree._Element, doc_type: DocType) -> None:
-    schema = _get_schema(doc_type, _localname(xml_elem))
-    if not schema.validate(xml_elem):
-        summary, errors = format_xsd_errors(schema.error_log)
+    schema, validate_lock = _get_schema_and_lock(doc_type, _localname(xml_elem))
+    summary = ""
+    errors: list[dict[str, Any]] = []
+    with validate_lock:
+        is_valid = schema.validate(xml_elem)
+        if not is_valid:
+            summary, errors = format_xsd_errors(schema.error_log)
+    if not is_valid:
         first = errors[0] if errors else {}
         raise FiscalSchemaValidationError(
             summary or "Erro de validação do schema XML SEFAZ.",

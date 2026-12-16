@@ -468,6 +468,59 @@ def test_pre_sign_envi_nfe_does_not_mutate_and_thread_safe_validation():
         list(pool.map(_validate_one, range(8)))
 
 
+def test_signed_nfe_with_empty_or_whitespace_signature_value_fails():
+    for sig_text in ("", "   \n\t "):
+        root = _build_valid_nfe()
+        _attach_real_like_signature(root, f"NFe{CHAVE_SAMPLE}")
+        sig_val = root.find(f"{{{DS_NS}}}Signature/{{{DS_NS}}}SignatureValue")
+        assert sig_val is not None
+        sig_val.text = sig_text
+
+        with pytest.raises(FiscalSchemaValidationError) as exc_info:
+            validate_signed(root, "nfe")
+
+        assert "Assinatura Digital (Signature)" in exc_info.value.message
+        assert "ausente ou vazia" in exc_info.value.message
+        assert exc_info.value.tag == "Signature"
+        assert len(exc_info.value.errors) == 1
+
+
+def test_concurrent_same_doc_type_validation_isolates_error_log():
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    workers = 8
+    rounds_per_worker = 20
+    barrier = threading.Barrier(workers)
+
+    def _worker(worker_id: int) -> None:
+        barrier.wait(timeout=10)
+        for step in range(rounds_per_worker):
+            mode = (worker_id + step) % 3
+            if mode == 0:
+                validate_pre_sign(_build_valid_nfe(), "nfe")
+            elif mode == 1:
+                bad_ncm = _build_valid_nfe(ncm="123")
+                with pytest.raises(FiscalSchemaValidationError) as exc_info:
+                    validate_pre_sign(bad_ncm, "nfe")
+                assert exc_info.value.errors, "Expected non-empty Portuguese errors"
+                assert "NCM" in exc_info.value.message
+                assert any("NCM" in err["message"] for err in exc_info.value.errors)
+            else:
+                bad_xnome = _build_valid_nfe(dest_nome=" CLIENTE")
+                with pytest.raises(FiscalSchemaValidationError) as exc_info:
+                    validate_pre_sign(bad_xnome, "nfe")
+                assert exc_info.value.errors, "Expected non-empty Portuguese errors"
+                assert "Razão Social / Nome (xNome)" in exc_info.value.message
+                assert any(
+                    "Razão Social / Nome (xNome)" in err["message"]
+                    for err in exc_info.value.errors
+                )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(_worker, range(workers)))
+
+
 def test_invalid_inputs_and_doc_type_raise_clear_errors():
     with pytest.raises(FiscalSchemaValidationError):
         validate_pre_sign(None, "nfe")  # type: ignore[arg-type]
