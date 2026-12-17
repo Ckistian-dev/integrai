@@ -10,6 +10,7 @@ import { toast } from 'react-toastify';
 import { useAuth } from '../contexts/AuthContext';
 import api from '../api/axiosConfig';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
+import TableSkeleton from '../components/ui/TableSkeleton';
 import ProgramacaoPedidoModal from '../components/ui/ProgramacaoPedidoModal'; // 1. IMPORTAR O NOVO MODAL
 import ModalVisualizarPedido from '../components/ModalVisualizarPedido'; // Importar o modal de visualização
 import ConferenciaPedidoModal from '../components/ui/ConferenciaPedidoModal'; // Importar o modal de conferência
@@ -123,26 +124,6 @@ const BooleanDisplay = ({ value, trueLabel = 'Ativo', falseLabel = 'Inativo', tr
     <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${bgColor} ${textColor}`}>
       {text}
     </span>
-  );
-};
-
-const TableSkeleton = ({ columns, rows = 5 }) => {
-  const widths = ['w-1/2', 'w-3/4', 'w-2/3', 'w-full', 'w-5/6'];
-  return (
-    <>
-      {[...Array(rows)].map((_, rowIndex) => (
-        <tr key={rowIndex} className="border-b border-gray-50">
-          {columns.map((col, colIndex) => (
-            <td key={colIndex} className="px-6 py-5">
-              {col !== '' && (
-                <div className={`h-3 bg-gray-200 rounded-full animate-pulse ${colIndex === 0 ? 'w-12' : widths[(rowIndex + colIndex) % widths.length]
-                  }`}></div>
-              )}
-            </td>
-          ))}
-        </tr>
-      ))}
-    </>
   );
 };
 
