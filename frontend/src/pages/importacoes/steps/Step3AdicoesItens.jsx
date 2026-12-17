@@ -16,11 +16,11 @@ import {
 } from '../../../utils/importacaoUiHelpers';
 
 const CFOPS_IMPORTACAO = [
-  { code: '3101', label: '3101 - Compra p/ industrialização' },
-  { code: '3102', label: '3102 - Compra p/ comercialização' },
-  { code: '3126', label: '3126 - Compra p/ prestação de serviço (ISS)' },
-  { code: '3551', label: '3551 - Compra de bem p/ ativo imobilizado' },
-  { code: '3556', label: '3556 - Compra de material p/ uso/consumo' },
+  { code: '3101', label: '3101 - Compra para industrialização' },
+  { code: '3102', label: '3102 - Compra para comercialização' },
+  { code: '3126', label: '3126 - Compra para prestação de serviço (ISS)' },
+  { code: '3551', label: '3551 - Compra de bem para ativo imobilizado' },
+  { code: '3556', label: '3556 - Compra de material para uso/consumo' },
   { code: '3949', label: '3949 - Outra entrada de mercadoria' },
 ];
 
@@ -557,10 +557,12 @@ const Step3AdicoesItens = ({ processo, setProcesso, isReadOnly }) => {
                               )
                             }
                             className={`${TABLE_INPUT_CLASS} w-32 ${
-                              itemAdicStr === '' ? 'border-amber-400 bg-amber-50/40' : ''
+                              !it.n_adicao
+                                ? 'border-red-500 focus:ring-red-500 focus:border-red-500'
+                                : ''
                             }`}
                           >
-                            <option value="">Selecione...</option>
+                            <option value="">Selecione a adição</option>
                             {adicaoOptions.map((opt) => (
                               <option key={opt.value} value={opt.value}>
                                 {opt.label}

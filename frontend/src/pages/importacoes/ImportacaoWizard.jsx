@@ -293,6 +293,14 @@ const ImportacaoWizard = () => {
       }
     }
 
+    const hasUnlinkedAdicaoItem = (payload.itens || []).some(
+      (it) => it.n_adicao === '' || it.n_adicao === null || it.n_adicao === undefined,
+    );
+    if (hasUnlinkedAdicaoItem) {
+      toast.warning('Selecione a adição vinculada para todos os itens antes de salvar.');
+      return null;
+    }
+
     setSaving(true);
     try {
       let saved;
