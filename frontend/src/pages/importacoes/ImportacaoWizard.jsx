@@ -130,7 +130,10 @@ const ImportacaoWizard = () => {
   const [processo, setProcesso] = useState(() => normalizeProcesso(createInitialProcesso()));
   const [step5Config, setStep5Config] = useState(() => createInitialStep5Config());
   const [savedSnapshot, setSavedSnapshot] = useState(() =>
-    createWizardSnapshot(normalizeProcesso(createInitialProcesso()), createInitialStep5Config()),
+    createWizardSnapshot(normalizeProcesso(createInitialProcesso()), {}),
+  );
+  const [savedStep5Snapshot, setSavedStep5Snapshot] = useState(() =>
+    createWizardSnapshot({}, createInitialStep5Config()),
   );
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
@@ -175,7 +178,8 @@ const ImportacaoWizard = () => {
         const initialS5 = createInitialStep5Config(normalized);
         setProcesso(normalized);
         setStep5Config(initialS5);
-        setSavedSnapshot(createWizardSnapshot(normalized, initialS5));
+        setSavedSnapshot(createWizardSnapshot(normalized, {}));
+        setSavedStep5Snapshot(createWizardSnapshot({}, initialS5));
       } catch (err) {
         toast.error(err.response?.data?.detail || 'Processo de importação não encontrado.');
         navigate('/importacoes');
@@ -203,16 +207,22 @@ const ImportacaoWizard = () => {
       setCurrentStep(1);
       setProcesso(initialProc);
       setStep5Config(initialS5);
-      setSavedSnapshot(createWizardSnapshot(initialProc, initialS5));
+      setSavedSnapshot(createWizardSnapshot(initialProc, {}));
+      setSavedStep5Snapshot(createWizardSnapshot({}, initialS5));
       setLoading(false);
     }
   }, [id, isNew, loadProcesso]);
 
   const isReadOnly = processo.status === 'nfe_emitida' || processo.status === 'cancelado';
-  const isDirty = useMemo(
-    () => isProcessoDirty(processo, step5Config, savedSnapshot),
-    [processo, step5Config, savedSnapshot],
+  const isProcessoSavedDirty = useMemo(
+    () => isProcessoDirty(processo, {}, savedSnapshot),
+    [processo, savedSnapshot],
   );
+  const hasStep5Changes = useMemo(() => {
+    if (isReadOnly) return false;
+    return createWizardSnapshot({}, step5Config) !== savedStep5Snapshot;
+  }, [isReadOnly, step5Config, savedStep5Snapshot]);
+  const hasUnsavedChanges = !isReadOnly && (isProcessoSavedDirty || hasStep5Changes);
 
   const stepCompletion = useMemo(
     () => getImportacaoStepCompletion(processo, step5Config),
@@ -308,7 +318,7 @@ const ImportacaoWizard = () => {
 
       const normalizedSaved = normalizeProcesso(saved);
       setProcesso(normalizedSaved);
-      setSavedSnapshot(createWizardSnapshot(normalizedSaved, step5Config));
+      setSavedSnapshot(createWizardSnapshot(normalizedSaved, {}));
       if (!silent) toast.success('Rascunho salvo.');
       return normalizedSaved;
     } catch (err) {
@@ -326,7 +336,7 @@ const ImportacaoWizard = () => {
       const calcRes = await api.post(`/importacoes/${targetId}/recalcular`, {});
       const normalized = normalizeProcesso(calcRes.data);
       setProcesso(normalized);
-      setSavedSnapshot(createWizardSnapshot(normalized, step5Config));
+      setSavedSnapshot(createWizardSnapshot(normalized, {}));
       if (!silent) toast.success('Impostos e rateios recalculados.');
       return normalized;
     } catch (err) {
@@ -347,19 +357,19 @@ const ImportacaoWizard = () => {
 
     const isTargetSummaryStep = targetStep === 4 || targetStep === 5;
 
-    // Etapas 1-3 sem alterações navegam apenas em memória (sem criar rascunho fantasma)
-    if (!isTargetSummaryStep && !isDirty) {
+    // Etapas 1-3 sem alterações no processo navegam apenas em memória (sem criar rascunho fantasma)
+    if (!isTargetSummaryStep && !isProcessoSavedDirty) {
       setCurrentStep(targetStep);
       return;
     }
 
     // Etapas 4-5 em rascunho novo e intacto exibem estado vazio orientativo sem POST /importacoes
-    if (isTargetSummaryStep && !processo.id_sequencial && !isDirty) {
+    if (isTargetSummaryStep && !processo.id_sequencial && !isProcessoSavedDirty) {
       setCurrentStep(targetStep);
       return;
     }
 
-    if (isDirty) {
+    if (isProcessoSavedDirty) {
       const saved = await saveProcesso(null, { recalc: isTargetSummaryStep, silent: true });
       if (saved) {
         setCurrentStep(targetStep);
@@ -380,7 +390,7 @@ const ImportacaoWizard = () => {
     const normalized = normalizeProcesso(importedProc);
     if (normalized?.id_sequencial) {
       setProcesso(normalized);
-      setSavedSnapshot(createWizardSnapshot(normalized, step5Config));
+      setSavedSnapshot(createWizardSnapshot(normalized, {}));
       if (isNew) {
         skipNextLoadIdRef.current = String(normalized.id_sequencial);
         navigate(`/importacoes/${normalized.id_sequencial}`, { replace: true });
@@ -393,7 +403,7 @@ const ImportacaoWizard = () => {
 
   const handleRecalculate = async () => {
     if (isReadOnly) return;
-    if (isDirty || !processo.id_sequencial) {
+    if (isProcessoSavedDirty || !processo.id_sequencial) {
       await saveProcesso(null, { recalc: true, silent: false });
       return;
     }
@@ -405,7 +415,8 @@ const ImportacaoWizard = () => {
       if (updatedProcesso && typeof updatedProcesso === 'object') {
         const normalized = normalizeProcesso(updatedProcesso);
         setProcesso(normalized);
-        setSavedSnapshot(createWizardSnapshot(normalized, step5Config));
+        setSavedSnapshot(createWizardSnapshot(normalized, {}));
+        setSavedStep5Snapshot(createWizardSnapshot({}, step5Config));
         return;
       }
       if (processo.id_sequencial) {
@@ -426,7 +437,7 @@ const ImportacaoWizard = () => {
   };
 
   const handleRequestExit = () => {
-    if (isDirty && !isReadOnly) {
+    if (hasUnsavedChanges) {
       setIsExitModalOpen(true);
       return;
     }
@@ -437,7 +448,7 @@ const ImportacaoWizard = () => {
   const valorAduaneiro = Number(processo.total_valor_aduaneiro || 0);
   const totalNfeEstimado = Number(processo.total_nf ?? processo.valor_total_nf_estimado ?? 0);
   const showFinancialSummary = Boolean(processo.id_sequencial) || valorAduaneiro > 0 || totalNfeEstimado > 0;
-  const isUntouchedNewDraft = !processo.id_sequencial && !isDirty;
+  const isUntouchedNewDraft = !processo.id_sequencial && !isProcessoSavedDirty;
   const isEmitting = emittingNfe || emitPending;
   const showEmitButton =
     currentStep === 5 && !isReadOnly && Boolean(processo.id_sequencial) && hasEmitAction;
@@ -579,7 +590,7 @@ const ImportacaoWizard = () => {
               onNext={() => handleGoToStep(2)}
               onGoToStep={handleGoToStep}
               saving={saving}
-              isDirty={isDirty}
+              isDirty={isProcessoSavedDirty}
               isReadOnly={isReadOnly}
               hideStepFooter
             />
@@ -595,7 +606,7 @@ const ImportacaoWizard = () => {
               onNext={() => handleGoToStep(3)}
               onGoToStep={handleGoToStep}
               saving={saving}
-              isDirty={isDirty}
+              isDirty={isProcessoSavedDirty}
               isReadOnly={isReadOnly}
               hideStepFooter
             />
@@ -611,7 +622,7 @@ const ImportacaoWizard = () => {
               onNext={() => handleGoToStep(4)}
               onGoToStep={handleGoToStep}
               saving={saving}
-              isDirty={isDirty}
+              isDirty={isProcessoSavedDirty}
               isReadOnly={isReadOnly}
               hideStepFooter
             />
@@ -630,7 +641,7 @@ const ImportacaoWizard = () => {
                 onNext={() => handleGoToStep(5)}
                 onGoToStep={handleGoToStep}
                 saving={saving}
-                isDirty={isDirty}
+                isDirty={isProcessoSavedDirty}
                 isReadOnly={isReadOnly}
                 hideStepFooter
               />
@@ -654,7 +665,7 @@ const ImportacaoWizard = () => {
                 onPrev={() => handleGoToStep(4)}
                 onReload={() => processo.id_sequencial && loadProcesso(processo.id_sequencial)}
                 saving={saving}
-                isDirty={isDirty}
+                isDirty={hasUnsavedChanges}
                 isReadOnly={isReadOnly}
                 hideStepFooter
               />
@@ -740,9 +751,16 @@ const ImportacaoWizard = () => {
           cancelText="Continuar editando"
           variant="danger"
         >
-          <p>
-            Existem alterações não salvas neste processo de importação. Se você voltar para a lista agora, essas alterações serão perdidas.
-          </p>
+          <div className="space-y-2">
+            <p>
+              Existem alterações não salvas neste processo de importação. Se você voltar para a lista agora, essas alterações serão perdidas.
+            </p>
+            {hasStep5Changes && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                As configurações tributárias e financeiras da Etapa 5 só são gravadas ao emitir a NF-e e não são persistidas em &ldquo;Salvar rascunho&rdquo;.
+              </p>
+            )}
+          </div>
         </Modal>
       </div>
     </div>
