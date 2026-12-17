@@ -1,22 +1,32 @@
-import React, { Fragment, useRef, useState } from 'react';
+import React, { Fragment, useMemo, useRef, useState } from 'react';
 import { Dialog, Transition } from '@headlessui/react';
+import Select from 'react-select';
+import { IMaskInput } from 'react-imask';
 import {
   UploadCloud,
   FileCode2,
   Plus,
   Loader2,
   CheckCircle2,
-  ArrowRight,
-  Save,
   X,
   Globe,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../../../api/axiosConfig';
+import { MASKS, REACT_SELECT_CUSTOM_STYLES } from '../../../components/ui/InputFields';
 import { SEFAZ_FIELD_LIMITS, sanitizeSefazText } from '../../../utils/fiscalSanitizer';
 import { parseFastApiErrors } from '../../../utils/fiscalFormHelpers';
+import {
+  formatApiDecimalToBr,
+  formatCountLabel,
+  parseDecimalBrToApi,
+} from '../../../utils/importacaoUiHelpers';
 
 const MOEDAS = ['USD', 'EUR', 'CNY', 'GBP', 'JPY', 'CHF', 'CAD', 'BRL'];
+
+const INPUT_CLASS =
+  'w-full h-[38px] px-3 rounded-md border border-gray-300 text-sm text-gray-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100';
+const LABEL_CLASS = 'block text-sm font-medium text-gray-700 mb-1.5';
 
 const Step1OrigemCapa = ({
   processo,
@@ -24,16 +34,16 @@ const Step1OrigemCapa = ({
   fornecedores,
   onFornecedorCreated,
   onImported,
-  onSave,
-  onNext,
-  saving,
   isReadOnly,
 }) => {
   const fileInputRef = useRef(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [isCambioFocused, setIsCambioFocused] = useState(false);
+  const [cambioDraft, setCambioDraft] = useState('');
+  const [localFornecedores, setLocalFornecedores] = useState([]);
 
-  // Modal de Cadastro Rápido de Fornecedor EX
+  // Modal de cadastro rápido de fornecedor EX
   const [isFornecedorModalOpen, setIsFornecedorModalOpen] = useState(false);
   const [savingFornecedor, setSavingFornecedor] = useState(false);
   const [novoFornecedor, setNovoFornecedor] = useState({
@@ -62,8 +72,10 @@ const Step1OrigemCapa = ({
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       onImported(res.data);
+      const adicoesCount = (res.data.adicoes || []).length;
+      const itensCount = (res.data.itens || []).length;
       toast.success(
-        `Arquivo importado! ${(res.data.adicoes || []).length} adição(ões) e ${(res.data.itens || []).length} item(ns) extraídos.`
+        `Arquivo importado: ${formatCountLabel(adicoesCount, 'adição', 'adições')} e ${formatCountLabel(itensCount, 'item', 'itens')}.`
       );
     } catch (err) {
       toast.error(parseFastApiErrors(err.response?.data?.detail).summary || 'Falha ao ler arquivo DI/DUIMP.');
@@ -79,6 +91,11 @@ const Step1OrigemCapa = ({
     if (file) handleFileUpload(file);
   };
 
+  const handleCloseFornecedorModal = () => {
+    if (savingFornecedor) return;
+    setIsFornecedorModalOpen(false);
+  };
+
   const handleCreateFornecedorEX = async (e) => {
     e.preventDefault();
     const nomeRazao = sanitizeSefazText(novoFornecedor.nome_razao);
@@ -90,7 +107,7 @@ const Step1OrigemCapa = ({
       maxLength: SEFAZ_FIELD_LIMITS.idEstrangeiro,
     }).replace(/\s+/g, '');
     if (idEstrangeiro && idEstrangeiro.length < 5) {
-      toast.warning('ID Estrangeiro deve ter entre 5 e 20 caracteres quando preenchido.');
+      toast.warning('Identificação fiscal no exterior deve ter entre 5 e 20 caracteres quando preenchida.');
       return;
     }
     setSavingFornecedor(true);
@@ -108,15 +125,22 @@ const Step1OrigemCapa = ({
         situacao: true,
       });
       const created = res.data;
-      onFornecedorCreated({
+      const createdFornecedor = {
         id_sequencial: created.id_sequencial,
         nome_razao: created.nome_razao,
         cpf_cnpj: created.cpf_cnpj,
         estado: 'EX',
         id_estrangeiro: created.id_estrangeiro,
+      };
+      setLocalFornecedores((prev) => {
+        if (prev.some((item) => Number(item.id_sequencial) === Number(createdFornecedor.id_sequencial))) {
+          return prev;
+        }
+        return [...prev, createdFornecedor];
       });
+      onFornecedorCreated(createdFornecedor);
       handleFieldChange('id_fornecedor', created.id_sequencial);
-      toast.success(`Fornecedor ${created.nome_razao} (EX) cadastrado!`);
+      toast.success(`Fornecedor ${created.nome_razao} (EX) cadastrado.`);
       setIsFornecedorModalOpen(false);
       setNovoFornecedor({
         nome_razao: '',
@@ -137,13 +161,49 @@ const Step1OrigemCapa = ({
     processo.numero_di || (processo.adicoes && processo.adicoes.length > 0) || (processo.itens && processo.itens.length > 0)
   );
 
-  // Ordena fornecedores EX primeiro para facilitar seleção
-  const fornecedoresOrdenados = [...fornecedores].sort((a, b) => {
-    const aEx = a.estado === 'EX' ? 0 : 1;
-    const bEx = b.estado === 'EX' ? 0 : 1;
-    if (aEx !== bEx) return aEx - bEx;
-    return String(a.nome_razao || '').localeCompare(String(b.nome_razao || ''));
-  });
+  // Combina fornecedores recebidos com eventuais recém-criados e ordena EX primeiro
+  const fornecedorOptions = useMemo(() => {
+    const mergedMap = new Map();
+    [...(fornecedores || []), ...localFornecedores].forEach((f) => {
+      if (f && f.id_sequencial !== undefined && f.id_sequencial !== null) {
+        mergedMap.set(Number(f.id_sequencial), f);
+      }
+    });
+    const ordenados = Array.from(mergedMap.values()).sort((a, b) => {
+      const aEx = a.estado === 'EX' ? 0 : 1;
+      const bEx = b.estado === 'EX' ? 0 : 1;
+      if (aEx !== bEx) return aEx - bEx;
+      return String(a.nome_razao || '').localeCompare(String(b.nome_razao || ''));
+    });
+
+    return ordenados.map((f) => ({
+      value: Number(f.id_sequencial),
+      label: `${f.estado === 'EX' ? '[EX]' : `[${f.estado || 'BR'}]`} ${f.nome_razao}${
+        f.id_estrangeiro ? ` (${f.id_estrangeiro})` : ''
+      }`,
+    }));
+  }, [fornecedores, localFornecedores]);
+
+  const selectedFornecedorOption = useMemo(() => {
+    if (!processo.id_fornecedor) return null;
+    const targetId = Number(processo.id_fornecedor);
+    return (
+      fornecedorOptions.find((opt) => Number(opt.value) === targetId) || {
+        value: targetId,
+        label: `Fornecedor #${targetId}`,
+      }
+    );
+  }, [fornecedorOptions, processo.id_fornecedor]);
+
+  const formattedCambio = useMemo(() => {
+    if (processo.taxa_cambio === '' || processo.taxa_cambio === null || processo.taxa_cambio === undefined) {
+      return '';
+    }
+    return formatApiDecimalToBr(processo.taxa_cambio, 4);
+  }, [processo.taxa_cambio]);
+
+  const adicoesCount = (processo.adicoes || []).length;
+  const itensCount = (processo.itens || []).length;
 
   return (
     <div className="space-y-6">
@@ -183,11 +243,11 @@ const Step1OrigemCapa = ({
           )}
           <div className="text-sm font-semibold text-gray-800">
             {uploading
-              ? 'Processando arquivo DI / DUIMP...'
-              : 'Importar XML da DI (Siscomex) ou JSON/XML da DUIMP'}
+              ? 'Processando arquivo DI/DUIMP...'
+              : 'Importar DI (Siscomex) ou DUIMP'}
           </div>
           <p className="text-xs text-gray-500 max-w-lg">
-            Arraste e solte o arquivo aqui para extrair automaticamente capa, adições, NCMs, alíquotas e itens, ou preencha os campos abaixo manualmente.
+            Arraste e solte o arquivo para preencher capa, adições, NCMs, alíquotas e itens automaticamente, ou preencha os campos manualmente.
           </p>
           {!isReadOnly && (
             <button
@@ -197,87 +257,90 @@ const Step1OrigemCapa = ({
               className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-teal-700 bg-white border border-teal-300 rounded-lg hover:bg-teal-50 shadow-sm"
             >
               <FileCode2 className="w-4 h-4" />
-              Selecionar Arquivo (.xml / .json)
+              Selecionar arquivo (.xml / .json)
             </button>
           )}
         </div>
       </div>
 
-      {/* Resumo Imediato da Extração */}
+      {/* Resumo imediato da extração */}
       {hasExtracted && (
         <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
             <div>
               <div className="text-xs font-bold text-emerald-900 uppercase tracking-wide">
-                Dados Extraídos / Carregados
+                Dados extraídos
               </div>
               <div className="text-sm text-emerald-800">
                 {processo.numero_di ? `Documento: ${processo.numero_di} • ` : ''}
-                <strong>{(processo.adicoes || []).length}</strong> adição(ões) •{' '}
-                <strong>{(processo.itens || []).length}</strong> item(ns)
+                {formatCountLabel(adicoesCount, 'adição', 'adições')} •{' '}
+                {formatCountLabel(itensCount, 'item', 'itens')}
                 {processo.local_desembaraco ? ` • ${processo.local_desembaraco}/${processo.uf_desembaraco || ''}` : ''}
               </div>
             </div>
           </div>
           <div className="text-xs font-medium text-emerald-700 tabular-nums">
-            FOB Total ({processo.moeda}): {Number(processo.total_fob_moeda || 0).toFixed(2)}
+            FOB total ({processo.moeda || 'USD'}): {formatApiDecimalToBr(Number(processo.total_fob_moeda || 0), 2)}
           </div>
         </div>
       )}
 
-      {/* Formulário da Capa do Processo */}
+      {/* Formulário da capa do processo */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <div>
-          <label className="block text-xs font-semibold text-gray-700 mb-1">
-            Nº do Processo *
+          <label htmlFor="step1-numero-processo" className={LABEL_CLASS}>
+            Nº do processo <span className="text-red-500">*</span>
           </label>
           <input
+            id="step1-numero-processo"
             type="text"
             maxLength={50}
             disabled={isReadOnly}
             value={processo.numero_processo || ''}
             onChange={(e) => handleFieldChange('numero_processo', e.target.value)}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
+            className={INPUT_CLASS}
           />
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-gray-700 mb-1">
-            Modalidade de Importação *
+          <label htmlFor="step1-modalidade" className={LABEL_CLASS}>
+            Modalidade de importação <span className="text-red-500">*</span>
           </label>
           <select
+            id="step1-modalidade"
             disabled={isReadOnly}
             value={processo.modalidade || 'DI'}
             onChange={(e) => handleFieldChange('modalidade', e.target.value)}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
+            className={INPUT_CLASS}
           >
-            <option value="DI">DI (Siscomex Tradicional)</option>
+            <option value="DI">DI (Siscomex tradicional)</option>
             <option value="DUIMP">DUIMP (Portal Único)</option>
             <option value="SIMPLIFICADA_COURIER">Simplificada / Courier</option>
-            <option value="CONTA_ORDEM_ENCOMENDA">Conta e Ordem / Encomenda</option>
+            <option value="CONTA_ORDEM_ENCOMENDA">Conta e ordem / Encomenda</option>
           </select>
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-gray-700 mb-1">
+          <label htmlFor="step1-numero-di" className={LABEL_CLASS}>
             Nº DI / DUIMP
           </label>
           <input
+            id="step1-numero-di"
             type="text"
             maxLength={SEFAZ_FIELD_LIMITS.nDI}
             disabled={isReadOnly}
             value={processo.numero_di || ''}
             onChange={(e) => handleFieldChange('numero_di', e.target.value)}
             placeholder="Ex: 24/1234567-8"
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
+            className={`${INPUT_CLASS} font-mono`}
           />
         </div>
 
         <div className="md:col-span-2">
-          <div className="flex items-center justify-between mb-1">
-            <label className="block text-xs font-semibold text-gray-700">
-              Fornecedor / Exportador Estrangeiro (EX)
+          <div className="flex items-center justify-between mb-1.5">
+            <label htmlFor="step1-fornecedor" className="block text-sm font-medium text-gray-700">
+              Fornecedor / exportador estrangeiro
             </label>
             {!isReadOnly && (
               <button
@@ -286,39 +349,38 @@ const Step1OrigemCapa = ({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Cadastro Rápido EX
+                Cadastro rápido EX
               </button>
             )}
           </div>
-          <select
-            disabled={isReadOnly}
-            value={processo.id_fornecedor || ''}
-            onChange={(e) =>
-              handleFieldChange('id_fornecedor', e.target.value ? Number(e.target.value) : null)
+          <Select
+            inputId="step1-fornecedor"
+            isDisabled={isReadOnly}
+            isClearable
+            isSearchable
+            options={fornecedorOptions}
+            value={selectedFornecedorOption}
+            onChange={(option) =>
+              handleFieldChange('id_fornecedor', option ? Number(option.value) : null)
             }
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
-          >
-            <option value="">Selecione o fornecedor...</option>
-            {fornecedoresOrdenados.map((f) => (
-              <option key={f.id_sequencial} value={f.id_sequencial}>
-                {f.estado === 'EX' ? '[EX] ' : `[${f.estado || 'BR'}] `}
-                {f.nome_razao}
-                {f.id_estrangeiro ? ` (${f.id_estrangeiro})` : ''}
-              </option>
-            ))}
-          </select>
+            placeholder="Selecione o fornecedor..."
+            noOptionsMessage={() => 'Nenhum fornecedor encontrado'}
+            menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+            styles={REACT_SELECT_CUSTOM_STYLES()}
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
-              Moeda *
+            <label htmlFor="step1-moeda" className={LABEL_CLASS}>
+              Moeda <span className="text-red-500">*</span>
             </label>
             <select
+              id="step1-moeda"
               disabled={isReadOnly}
               value={processo.moeda || 'USD'}
               onChange={(e) => handleFieldChange('moeda', e.target.value)}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
+              className={INPUT_CLASS}
             >
               {MOEDAS.map((m) => (
                 <option key={m} value={m}>
@@ -328,63 +390,66 @@ const Step1OrigemCapa = ({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
-              Taxa PTAX *
+            <label htmlFor="step1-taxa-cambio" className={LABEL_CLASS}>
+              Taxa PTAX <span className="text-red-500">*</span>
             </label>
-            <input
-              type="number"
-              step="0.0001"
-              min="0"
+            <IMaskInput
+              id="step1-taxa-cambio"
+              {...MASKS['decimal:2']}
+              scale={4}
+              min={0}
+              unmask={false}
               disabled={isReadOnly}
-              value={processo.taxa_cambio ?? ''}
-              onChange={(e) => handleFieldChange('taxa_cambio', e.target.value)}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
+              value={isCambioFocused ? cambioDraft : formattedCambio}
+              onFocus={() => {
+                setIsCambioFocused(true);
+                setCambioDraft(formattedCambio);
+              }}
+              onAccept={(val) => {
+                if (isCambioFocused) {
+                  setCambioDraft(val);
+                }
+                const nextApi = val === '' ? '' : parseDecimalBrToApi(val, 4);
+                const prevApi =
+                  processo.taxa_cambio === '' || processo.taxa_cambio === null || processo.taxa_cambio === undefined
+                    ? ''
+                    : parseDecimalBrToApi(processo.taxa_cambio, 4);
+                if (nextApi !== prevApi) {
+                  handleFieldChange('taxa_cambio', nextApi);
+                }
+              }}
+              onBlur={() => {
+                const normalized = cambioDraft.trim() === '' ? '' : parseDecimalBrToApi(cambioDraft, 4);
+                setIsCambioFocused(false);
+                if (normalized !== (processo.taxa_cambio ?? '')) {
+                  handleFieldChange('taxa_cambio', normalized);
+                }
+              }}
+              placeholder="0,0000"
+              className={`${INPUT_CLASS} text-right tabular-nums`}
             />
           </div>
         </div>
 
         <div className="md:col-span-3">
-          <label className="block text-xs font-semibold text-gray-700 mb-1">
-            Observações Gerais / Informações Complementares
+          <label htmlFor="step1-observacoes" className={LABEL_CLASS}>
+            Observações gerais
           </label>
           <textarea
+            id="step1-observacoes"
             rows={2}
             disabled={isReadOnly}
             value={processo.observacoes || ''}
             onChange={(e) => handleFieldChange('observacoes', e.target.value)}
-            placeholder="Referência do embarque, BL/AWB, container, etc."
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-gray-100"
+            placeholder="Referência do embarque, BL/AWB, contêiner, etc."
+            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
           />
         </div>
       </div>
 
-      {/* Rodapé de Ações */}
-      <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-gray-200">
-        {!isReadOnly && (
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onSave}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-60"
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            Salvar Rascunho
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={saving}
-          onClick={onNext}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-teal-600 rounded-lg hover:bg-teal-700 disabled:opacity-60"
-        >
-          Próxima Etapa: Aduana & Despesas
-          <ArrowRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Modal Cadastro Rápido Fornecedor EX */}
+      {/* Modal cadastro rápido fornecedor EX */}
       <Transition.Root show={isFornecedorModalOpen} as={Fragment}>
-        <Dialog as="div" className="relative z-50" onClose={() => setIsFornecedorModalOpen(false)}>
+        <Dialog as="div" className="relative z-50" onClose={handleCloseFornecedorModal}>
           <Transition.Child
             as={Fragment}
             enter="ease-out duration-200"
@@ -394,7 +459,7 @@ const Step1OrigemCapa = ({
             leaveFrom="opacity-100"
             leaveTo="opacity-0"
           >
-            <div className="fixed inset-0 bg-gray-900/40" />
+            <div className="fixed inset-0 bg-gray-900 bg-opacity-70 backdrop-blur-sm transition-opacity" />
           </Transition.Child>
           <div className="fixed inset-0 overflow-y-auto">
             <div className="flex min-h-full items-center justify-center p-4">
@@ -412,24 +477,28 @@ const Step1OrigemCapa = ({
                     <div className="flex items-center gap-2 text-gray-900">
                       <Globe className="w-5 h-5 text-teal-600" />
                       <Dialog.Title className="text-base font-bold">
-                        Cadastro Rápido de Fornecedor Exterior (EX)
+                        Cadastro rápido de fornecedor estrangeiro
                       </Dialog.Title>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setIsFornecedorModalOpen(false)}
-                      className="text-gray-400 hover:text-gray-600"
+                      disabled={savingFornecedor}
+                      onClick={handleCloseFornecedorModal}
+                      aria-label="Fechar modal"
+                      className="text-gray-400 hover:text-gray-600 disabled:opacity-50"
                     >
+                      <span className="sr-only">Fechar modal</span>
                       <X className="w-5 h-5" />
                     </button>
                   </div>
 
                   <form onSubmit={handleCreateFornecedorEX} className="space-y-3">
                     <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">
-                        Razão Social / Nome do Exportador *
+                      <label htmlFor="ex-nome-razao" className={LABEL_CLASS}>
+                        Razão social / nome do exportador <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="ex-nome-razao"
                         type="text"
                         required
                         value={novoFornecedor.nome_razao}
@@ -437,16 +506,17 @@ const Step1OrigemCapa = ({
                           setNovoFornecedor((p) => ({ ...p, nome_razao: e.target.value }))
                         }
                         placeholder="Ex: SHENZHEN TECH CO., LTD"
-                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className={INPUT_CLASS}
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">
-                          ID Estrangeiro (Tax ID / Passport)
+                        <label htmlFor="ex-id-estrangeiro" className={LABEL_CLASS}>
+                          Identificação fiscal no exterior
                         </label>
                         <input
+                          id="ex-id-estrangeiro"
                           type="text"
                           maxLength={SEFAZ_FIELD_LIMITS.idEstrangeiro}
                           value={novoFornecedor.id_estrangeiro}
@@ -454,14 +524,15 @@ const Step1OrigemCapa = ({
                             setNovoFornecedor((p) => ({ ...p, id_estrangeiro: e.target.value }))
                           }
                           placeholder="Opcional"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          className={INPUT_CLASS}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">
-                          Código País BACEN (4 dígitos)
+                        <label htmlFor="ex-codigo-pais" className={LABEL_CLASS}>
+                          Código país BACEN (4 dígitos)
                         </label>
                         <input
+                          id="ex-codigo-pais"
                           type="text"
                           maxLength={4}
                           value={novoFornecedor.codigo_pais}
@@ -469,45 +540,65 @@ const Step1OrigemCapa = ({
                             setNovoFornecedor((p) => ({ ...p, codigo_pais: e.target.value }))
                           }
                           placeholder="1600 (China) / 2496 (EUA)"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          className={INPUT_CLASS}
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">
+                        <label htmlFor="ex-nome-pais" className={LABEL_CLASS}>
                           País
                         </label>
                         <input
+                          id="ex-nome-pais"
                           type="text"
                           value={novoFornecedor.nome_pais}
                           onChange={(e) =>
                             setNovoFornecedor((p) => ({ ...p, nome_pais: e.target.value }))
                           }
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          className={INPUT_CLASS}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">
+                        <label htmlFor="ex-cidade" className={LABEL_CLASS}>
                           Cidade
                         </label>
                         <input
+                          id="ex-cidade"
                           type="text"
                           value={novoFornecedor.cidade}
                           onChange={(e) =>
                             setNovoFornecedor((p) => ({ ...p, cidade: e.target.value }))
                           }
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          className={INPUT_CLASS}
                         />
                       </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="ex-email" className={LABEL_CLASS}>
+                        E-mail
+                      </label>
+                      <input
+                        id="ex-email"
+                        type="email"
+                        maxLength={60}
+                        value={novoFornecedor.email}
+                        onChange={(e) =>
+                          setNovoFornecedor((p) => ({ ...p, email: e.target.value }))
+                        }
+                        placeholder="contato@exportador.com"
+                        className={INPUT_CLASS}
+                      />
                     </div>
 
                     <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
                       <button
                         type="button"
-                        onClick={() => setIsFornecedorModalOpen(false)}
-                        className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
+                        disabled={savingFornecedor}
+                        onClick={handleCloseFornecedorModal}
+                        className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
                       >
                         Cancelar
                       </button>
@@ -517,7 +608,7 @@ const Step1OrigemCapa = ({
                         className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-teal-600 rounded-lg hover:bg-teal-700 disabled:opacity-60"
                       >
                         {savingFornecedor && <Loader2 className="w-4 h-4 animate-spin" />}
-                        Cadastrar Fornecedor EX
+                        Cadastrar fornecedor EX
                       </button>
                     </div>
                   </form>
