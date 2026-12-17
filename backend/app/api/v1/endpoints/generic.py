@@ -49,7 +49,7 @@ TZ_BR = timezone(timedelta(hours=-3))
 import re
 from app.utils.validators import validar_cpf, validar_cnpj, validar_cpf_cnpj
 from app.core.service.cadastro_utils import DUMMY_CPF_CNPJS, find_cadastro_by_cpf_cnpj
-from app.fiscal.sanitizer import only_alnum_upper, sanitize_sefaz_text
+from app.fiscal.sanitizer import only_alnum_upper
 
 _GENERIC_FISCAL_MODELS = frozenset({
     "cadastros",
@@ -77,15 +77,10 @@ def _sanitize_generic_item_strings(model_name: str, item_data: Dict[str, Any]) -
     for key, value in item_data.items():
         if isinstance(value, enum.Enum) or not isinstance(value, str):
             continue
-        if not is_fiscal or key in schemas._FISCAL_RAW_EXCLUDED_FIELDS:
-            item_data[key] = value.strip()
-        elif key in schemas._FISCAL_MULTILINE_SEMI_FIELDS:
-            item_data[key] = sanitize_sefaz_text(value, newline_sep="; ")
-        elif key in schemas._FISCAL_PRESERVE_NEWLINE_FIELDS:
-            lines = [sanitize_sefaz_text(line) for line in value.splitlines()]
-            item_data[key] = "\n".join(line for line in lines if line).strip()
+        if is_fiscal:
+            item_data[key] = schemas.sanitize_fiscal_field_value(key, value)
         else:
-            item_data[key] = sanitize_sefaz_text(value)
+            item_data[key] = value.strip()
     if model_key in ("cadastros", "empresas"):
         for field in ("nome_razao", "fantasia", "razao"):
             if field in item_data and isinstance(item_data[field], str):

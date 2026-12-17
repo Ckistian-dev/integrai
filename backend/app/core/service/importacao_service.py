@@ -318,8 +318,8 @@ class ImportacaoService:
                         else None
                     ),
                     descricao=sanitize_sefaz_text(it.descricao, max_len=255),
-                    ncm=only_digits(it.ncm, max_len=10),
-                    unidade=sanitize_sefaz_field(it.unidade or "UN", "uCom"),
+                    ncm=only_digits(it.ncm, max_len=10) or None,
+                    unidade=sanitize_sefaz_field(it.unidade, "uCom") or "UN",
                     quantidade=it.quantidade,
                     peso_liquido=it.peso_liquido,
                     valor_unitario_moeda=it.valor_unitario_moeda,
@@ -331,6 +331,8 @@ class ImportacaoService:
             None,
         )
         mod_enum = models.ModalidadeImportacaoEnum(parsed.modalidade)
+        numero_di_clean = sanitize_sefaz_text(parsed.numero_documento, max_len=50) or None
+        local_desemb_clean = sanitize_sefaz_text(parsed.local_desembaraco, max_len=120) or None
 
         if id_processo is not None:
             proc = self.obter_processo(id_processo)
@@ -343,13 +345,9 @@ class ImportacaoService:
                     detail="Processo não pode ser sobrescrito após emissão/cancelamento.",
                 )
             proc.modalidade = mod_enum
-            proc.numero_di = sanitize_sefaz_text(parsed.numero_documento, max_len=50)
+            proc.numero_di = numero_di_clean
             proc.data_registro = parsed.data_registro
-            proc.local_desembaraco = (
-                sanitize_sefaz_field(parsed.local_desembaraco, "xLocDesemb")
-                if parsed.local_desembaraco
-                else None
-            )
+            proc.local_desembaraco = local_desemb_clean
             proc.uf_desembaraco = parsed.uf_desembaraco
             proc.via_transporte = parsed.via_transporte
             proc.moeda = parsed.moeda or proc.moeda or "USD"
@@ -370,16 +368,16 @@ class ImportacaoService:
             self.db.refresh(proc)
             return proc
 
-        numero_proc = f"IMP-{parsed.numero_documento}"[:50]
+        numero_proc = f"IMP-{numero_di_clean or parsed.numero_documento}"[:50]
         create_schema = schemas.ProcessoImportacaoCreate(
             numero_processo=numero_proc,
             modalidade=mod_enum,
             status=models.StatusProcessoImportacaoEnum.rascunho,
             moeda=(parsed.moeda or "USD")[:3],
             taxa_cambio=parsed.taxa_cambio or Decimal("1"),
-            numero_di=parsed.numero_documento[:50],
+            numero_di=numero_di_clean,
             data_registro=parsed.data_registro,
-            local_desembaraco=parsed.local_desembaraco,
+            local_desembaraco=local_desemb_clean,
             uf_desembaraco=parsed.uf_desembaraco,
             via_transporte=parsed.via_transporte,
             valor_afrmm=parsed.valor_afrmm,

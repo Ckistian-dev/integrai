@@ -58,6 +58,7 @@ test('sanitizeSefazText aplica NFC, mapeia pontuação tipográfica, NBSP e remo
     sanitizeSefazText('• Item — sub\u2212total ‘A’…'),
     '- Item - sub-total \'A\'...',
   );
+  assert.equal(sanitizeSefazText('Abc\uD800Def'), 'AbcDef');
 });
 
 test('sanitizeSefazText suporta newlineSeparator "; " e trunca sem deixar espaço ou ponto-e-vírgula sobrando', () => {

@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -8,15 +9,23 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-# Compatibilidade entre Starlette 0.36 e HTTPX 0.28
-_orig_client_init = httpx.Client.__init__
+_orig_client_init = None
 
 
 def _compat_client_init(self, *args, app=None, **kwargs):
     return _orig_client_init(self, *args, **kwargs)
 
 
-httpx.Client.__init__ = _compat_client_init
+def setUpModule():
+    global _orig_client_init
+    _orig_client_init = httpx.Client.__init__
+    httpx.Client.__init__ = _compat_client_init
+
+
+def tearDownModule():
+    if _orig_client_init is not None:
+        httpx.Client.__init__ = _orig_client_init
+
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -155,10 +164,14 @@ class TestFiscalApiBorder(unittest.TestCase):
         def _raise_fiscal():
             raise FiscalValidationError("Campo inválido na borda", field="xJust", tag="xJust")
 
+        routes_before = len(app.router.routes)
         app.include_router(test_router)
-        res = self.client.get("/_test-fiscal-validation-error")
-        self.assertEqual(res.status_code, 400)
-        self.assertEqual(res.json()["detail"], "Campo inválido na borda")
+        try:
+            res = self.client.get("/_test-fiscal-validation-error")
+            self.assertEqual(res.status_code, 400)
+            self.assertEqual(res.json()["detail"], "Campo inválido na borda")
+        finally:
+            del app.router.routes[routes_before:]
 
     # 2. EmpresaCreate / EmpresaUpdate & FieldMetadata & FiscalBaseModel
     def test_empresa_create_and_update_validate_cnpj_and_cep(self):
@@ -357,6 +370,78 @@ class TestFiscalApiBorder(unittest.TestCase):
         self.assertEqual(MeliService._clean_cep("80020-310"), "80020310")
         self.assertEqual(MeliService._normalize_uf("Paraná"), models.EstadoEnum.PR)
         self.assertEqual(TiktokService._normalize_uf("BR-São Paulo"), "SP")
+
+    def test_legacy_over_length_read_schemas_raw_excluded_fields_and_newline_preservation(self):
+        now = datetime(2026, 12, 17, 10, 0, 0)
+
+        emp_read = schemas.Empresa(
+            id=1,
+            cnpj="12345678000195",
+            razao="EMPRESA LEGADA " + ("R" * 80),
+            cep="80020-310",
+            cidade_ibge="4106902999",
+            criado_em=now,
+        )
+        self.assertEqual(emp_read.cidade_ibge, "4106902999")
+        self.assertGreater(len(emp_read.razao), 60)
+
+        cad_read = schemas.Cadastro(
+            id=1,
+            id_empresa=1,
+            nome_razao="CLIENTE LEGADO " + ("C" * 80),
+            cpf_cnpj="123456789012345678901",
+            email="legado@" + ("a" * 70) + ".com",
+            cidade_ibge="4106902999",
+            criado_em=now,
+        )
+        self.assertGreater(len(cad_read.cpf_cnpj), 18)
+        self.assertGreater(len(cad_read.email), 60)
+        self.assertGreater(len(cad_read.cidade_ibge), 7)
+
+        prod_read = schemas.Produto(
+            id=1,
+            id_empresa=1,
+            sku="SKU-LEGADO",
+            descricao="PRODUTO LEGADO " + ("P" * 130),
+            ncm="8471.30.12.999",
+            cest="12.345.67.890",
+            cnpj_fabricante="12345678901234567890",
+            criado_em=now,
+        )
+        self.assertGreater(len(prod_read.ncm), 10)
+        self.assertGreater(len(prod_read.cest), 9)
+        self.assertGreater(len(prod_read.cnpj_fabricante), 18)
+
+        ped_read = schemas.Pedido(
+            id=1,
+            id_empresa=1,
+            veiculo_placa="PLACA-LEGADA-123",
+            veiculo_antt="ANTT-LEGADO-" + ("X" * 20),
+            endereco_cep="80020-310-999",
+            criado_em=now,
+        )
+        self.assertGreater(len(ped_read.veiculo_placa), 8)
+        self.assertGreater(len(ped_read.veiculo_antt), 20)
+        self.assertGreater(len(ped_read.endereco_cep), 9)
+
+        # _FISCAL_RAW_EXCLUDED_FIELDS keep raw chars (emojis, symbols, XML) untouched by SEFAZ filter
+        raw_pass = "Senha#🚀\t!"
+        raw_logo = "https://cdn.example.com/logo?a=1&b=🚀"
+        raw_xml = "<nfeProc><infNFe>🚀\nLinha</infNFe></nfeProc>"
+        emp_upd = schemas.EmpresaUpdate(certificado_senha=raw_pass, url_logo=raw_logo)
+        self.assertEqual(emp_upd.certificado_senha, raw_pass)
+        self.assertEqual(emp_upd.url_logo, raw_logo)
+        ped_upd_raw = schemas.PedidoUpdate(xml_autorizado=raw_xml)
+        self.assertEqual(ped_upd_raw.xml_autorizado, raw_xml)
+        self.assertEqual(schemas.sanitize_fiscal_field_value("certificado_senha", raw_pass), raw_pass)
+        self.assertEqual(schemas.sanitize_fiscal_field_value("url_logo", raw_logo), raw_logo)
+        self.assertEqual(schemas.sanitize_fiscal_field_value("xml_autorizado", raw_xml), raw_xml)
+
+        # Preserve \n on observacao / observacoes while sanitizing each line
+        ped_obs = schemas.PedidoUpdate(observacao="  Linha 1\xa0🚀\n\n  Linha 2\t“Ok”  ")
+        self.assertEqual(ped_obs.observacao, 'Linha 1\nLinha 2 "Ok"')
+        imp_obs = schemas.ProcessoImportacaoUpdate(observacoes="  Obs A\r\nObs B 🔥  ")
+        self.assertEqual(imp_obs.observacoes, "Obs A\nObs B")
 
 
 if __name__ == "__main__":

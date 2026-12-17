@@ -330,6 +330,12 @@ def normalize_fone(
     """Extract digits from a phone number and enforce SEFAZ [0-9]{6,14} bounds."""
     digits = only_digits(value)
     if not digits:
+        if required:
+            raise FiscalValidationError(
+                f"{field_label} obrigatorio e invalido.",
+                field=field_label,
+                tag="fone",
+            )
         return None
     if len(digits) < 6 or len(digits) > 14:
         if required:
@@ -396,6 +402,12 @@ def quantize_decimal_str(value: Any, decimals: int = 4, min_decimals: int = 0) -
                     f"Valor numérico inválido: '{value}'.",
                     field="Valor Decimal",
                 ) from exc
+
+    if not dec.is_finite():
+        raise FiscalValidationError(
+            "Valor decimal invalido para tag XML.",
+            field="Valor Decimal",
+        )
 
     quantizer = Decimal(1) if decimals <= 0 else Decimal(f"1e-{decimals}")
     quantized = dec.quantize(quantizer, rounding=ROUND_HALF_UP)

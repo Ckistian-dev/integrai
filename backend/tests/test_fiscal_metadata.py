@@ -3,15 +3,23 @@ from unittest.mock import MagicMock
 
 import httpx
 
-# Compatibilidade entre Starlette 0.36 e HTTPX 0.28
-_orig_client_init = httpx.Client.__init__
+_orig_client_init = None
 
 
 def _compat_client_init(self, *args, app=None, **kwargs):
     return _orig_client_init(self, *args, **kwargs)
 
 
-httpx.Client.__init__ = _compat_client_init
+def setUpModule():
+    global _orig_client_init
+    _orig_client_init = httpx.Client.__init__
+    httpx.Client.__init__ = _compat_client_init
+
+
+def tearDownModule():
+    if _orig_client_init is not None:
+        httpx.Client.__init__ = _orig_client_init
+
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -152,3 +160,34 @@ class TestFiscalMetadata(unittest.TestCase):
             columns = {col.name for col in entry["model"].__table__.columns}
             for field_name in field_map:
                 self.assertIn(field_name, columns, msg=f"Unknown column {model_name}.{field_name}")
+
+    def test_inutilizacoes_importacao_and_extra_fiscal_fields_metadata(self):
+        inut_meta = get_model_metadata("nfe_inutilizacoes", current_user=self.mock_user)
+        inut_fields = _fields_by_name(inut_meta)
+        self.assertEqual(inut_fields["justificativa"].max_length, 255)
+        self.assertTrue(inut_fields["justificativa"].fiscal_sanitize)
+
+        imp_meta = get_model_metadata("processos_importacao", current_user=self.mock_user)
+        imp_fields = _fields_by_name(imp_meta)
+        self.assertEqual(imp_fields["numero_di"].max_length, 15)
+        self.assertTrue(imp_fields["numero_di"].fiscal_sanitize)
+        self.assertEqual(imp_fields["cnpj_terceiro"].max_length, 18)
+        self.assertTrue(imp_fields["cnpj_terceiro"].fiscal_sanitize)
+        self.assertEqual(imp_fields["local_desembaraco"].xml_max_length, 60)
+        self.assertIsNone(imp_fields["local_desembaraco"].max_length)
+        self.assertTrue(imp_fields["local_desembaraco"].fiscal_sanitize)
+        self.assertEqual(imp_fields["codigo_exportador"].xml_max_length, 60)
+        self.assertTrue(imp_fields["codigo_exportador"].fiscal_sanitize)
+        self.assertTrue(imp_fields["observacoes"].fiscal_sanitize)
+
+        cad_fields = _fields_by_name(get_model_metadata("cadastros", current_user=self.mock_user))
+        self.assertTrue(cad_fields["inscricao_estadual"].fiscal_sanitize)
+
+        emp_fields = _fields_by_name(get_model_metadata("empresas", current_user=self.mock_user))
+        self.assertTrue(emp_fields["inscricao_estadual"].fiscal_sanitize)
+
+        prod_fields = _fields_by_name(get_model_metadata("produtos", current_user=self.mock_user))
+        self.assertTrue(prod_fields["gtin"].fiscal_sanitize)
+
+        ped_fields = _fields_by_name(get_model_metadata("pedidos", current_user=self.mock_user))
+        self.assertTrue(ped_fields["observacao"].fiscal_sanitize)

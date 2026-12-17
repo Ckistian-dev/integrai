@@ -135,8 +135,17 @@ def test_gtin_email_ie_placa_fone_id_estrangeiro_rules():
         normalize_placa("ABCDEFG")
 
     assert normalize_fone("(41) 3333-4444") == "4133334444"
+    assert normalize_fone("") is None
+    assert normalize_fone(None) is None
+    assert normalize_fone("---") is None
     assert normalize_fone("123") is None
     assert normalize_fone("1" * 15) is None
+    with pytest.raises(FiscalValidationError):
+        normalize_fone("", required=True)
+    with pytest.raises(FiscalValidationError):
+        normalize_fone(None, required=True)
+    with pytest.raises(FiscalValidationError):
+        normalize_fone("---", required=True)
     with pytest.raises(FiscalValidationError):
         normalize_fone("123", required=True)
     with pytest.raises(FiscalValidationError):
@@ -155,6 +164,9 @@ def test_decimal_datetime_and_cpf_cnpj_helpers():
     assert quantize_decimal_str(Decimal("0.0000"), decimals=4) == "0"
     assert quantize_decimal_str(Decimal("10.1000"), decimals=4, min_decimals=2) == "10.10"
     assert quantize_decimal_str(Decimal("10.0000"), decimals=4, min_decimals=2) == "10.00"
+    for bad_decimal in ("NaN", Decimal("Infinity"), "-inf", Decimal("-Infinity")):
+        with pytest.raises(FiscalValidationError):
+            quantize_decimal_str(bad_decimal)
     assert format_cpf_cnpj("12345678000195") == "12.345.678/0001-95"
     assert format_cpf_cnpj("12345678901") == "123.456.789-01"
     assert format_cpf_cnpj("AB12C345000195") == "AB.12C.345/0001-95"

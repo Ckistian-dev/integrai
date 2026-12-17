@@ -151,7 +151,7 @@ export function validateSefazEventText(
   const sanitized = sanitizeSefazText(value, { newlineSeparator });
   const length = sanitized.length;
 
-  if (typeof minLength === 'number' && length < minLength) {
+  if (typeof minLength === 'number' && Number.isFinite(minLength) && length < minLength) {
     return {
       valid: false,
       sanitized,

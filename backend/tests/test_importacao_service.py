@@ -499,3 +499,64 @@ class TestImportacaoService(unittest.TestCase):
         for it in proc.itens:
             self.assertEqual(Decimal(str(it.custo_anterior_snapshot)), Decimal("100.0000"))
 
+    def test_importar_arquivo_create_update_parity_e_sanitizacao(self):
+        from app.core.service.importacao_parser import (
+            ParsedImportacaoAdicaoDTO,
+            ParsedImportacaoDTO,
+            ParsedImportacaoItemDTO,
+        )
+
+        long_local = "PORTO DE PARANAGUA TERMINAL DE CONTEINERES AREA ALFANDEGADA SUL " + ("A" * 30)
+        self.assertGreater(len(long_local), 60)
+        self.assertLessEqual(len(long_local), 120)
+
+        parsed = ParsedImportacaoDTO(
+            modalidade="DI",
+            numero_documento="  26/0009999-1 \t",
+            data_registro=date(2026, 3, 15),
+            local_desembaraco=f"  {long_local}\xa0🚀  ",
+            uf_desembaraco="PR",
+            via_transporte="1",
+            moeda="USD",
+            taxa_cambio=Decimal("5.1000"),
+            adicoes=[
+                ParsedImportacaoAdicaoDTO(
+                    n_adicao=1,
+                    ncm="84713012",
+                )
+            ],
+            itens=[
+                ParsedImportacaoItemDTO.model_construct(
+                    nAdicao=1,
+                    nSeqAdic=1,
+                    ncm=None,
+                    descricao="  Componente\xa0Importado 🚀  ",
+                    quantidade=Decimal("2.0000"),
+                    peso_liquido=Decimal("1.0000"),
+                    valor_unitario_moeda=Decimal("15.000000"),
+                    unidade="   ",
+                    codigo_produto="IMP-SKU-101",
+                )
+            ],
+        )
+
+        with patch("app.core.service.importacao_service.parse_di_xml", return_value=parsed):
+            proc_created = self.service.importar_arquivo(b"<di/>", nome_arquivo="di.xml")
+            self.assertEqual(proc_created.numero_di, "26/0009999-1")
+            self.assertEqual(proc_created.local_desembaraco, long_local)
+            self.assertEqual(len(proc_created.itens), 1)
+            self.assertIsNone(proc_created.itens[0].ncm)
+            self.assertEqual(proc_created.itens[0].unidade, "UN")
+
+            proc_updated = self.service.importar_arquivo(
+                b"<di/>",
+                nome_arquivo="di.xml",
+                id_processo=proc_created.id_sequencial,
+            )
+            self.assertEqual(proc_updated.numero_di, proc_created.numero_di)
+            self.assertEqual(proc_updated.local_desembaraco, proc_created.local_desembaraco)
+            self.assertEqual(len(proc_updated.itens), 1)
+            self.assertIsNone(proc_updated.itens[0].ncm)
+            self.assertEqual(proc_updated.itens[0].unidade, "UN")
+
+

@@ -34,6 +34,20 @@ _FISCAL_MULTILINE_SEMI_FIELDS = frozenset({"observacoes_nf", "correcao"})
 _FISCAL_PRESERVE_NEWLINE_FIELDS = frozenset({"observacao", "observacoes"})
 
 
+def sanitize_fiscal_field_value(field_name: Optional[str], value: Any) -> Any:
+    """Sanitize a string field value according to its fiscal schema field category."""
+    if isinstance(value, enum.Enum) or not isinstance(value, str):
+        return value
+    if field_name in _FISCAL_RAW_EXCLUDED_FIELDS:
+        return value
+    if field_name in _FISCAL_MULTILINE_SEMI_FIELDS:
+        return sanitize_sefaz_text(value, newline_sep="; ")
+    if field_name in _FISCAL_PRESERVE_NEWLINE_FIELDS:
+        lines = [sanitize_sefaz_text(line) for line in value.splitlines()]
+        return "\n".join(line for line in lines if line).strip()
+    return sanitize_sefaz_text(value)
+
+
 class BaseModel(PydanticBaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
     id_sequencial: Optional[int] = None
@@ -47,14 +61,7 @@ class FiscalBaseModel(BaseModel):
     @field_validator("*", mode="before")
     @classmethod
     def sanitize_fiscal_strings(cls, value: Any, info: ValidationInfo) -> Any:
-        if isinstance(value, enum.Enum) or not isinstance(value, str) or info.field_name in _FISCAL_RAW_EXCLUDED_FIELDS:
-            return value
-        if info.field_name in _FISCAL_MULTILINE_SEMI_FIELDS:
-            return sanitize_sefaz_text(value, newline_sep="; ")
-        if info.field_name in _FISCAL_PRESERVE_NEWLINE_FIELDS:
-            lines = [sanitize_sefaz_text(line) for line in value.splitlines()]
-            return "\n".join(line for line in lines if line).strip()
-        return sanitize_sefaz_text(value)
+        return sanitize_fiscal_field_value(info.field_name, value)
 from datetime import datetime, date
 from decimal import Decimal
 
