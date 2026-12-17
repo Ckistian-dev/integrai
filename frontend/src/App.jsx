@@ -91,6 +91,16 @@ function App() {
               <ImportacoesList />
             </PermissionRoute>
           } />
+          <Route path="importacoes/new" element={
+            <PermissionRoute module="notas_fiscais">
+              <ImportacaoWizard />
+            </PermissionRoute>
+          } />
+          <Route path="importacoes/edit/:id" element={
+            <PermissionRoute module="notas_fiscais">
+              <ImportacaoWizard />
+            </PermissionRoute>
+          } />
           <Route path="importacoes/:id" element={
             <PermissionRoute module="notas_fiscais">
               <ImportacaoWizard />

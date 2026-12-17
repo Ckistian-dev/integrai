@@ -307,9 +307,9 @@ const MainLayout = () => {
     () => {
       try {
         const decodedPathname = decodeURIComponent(location.pathname);
-        return notasFiscaisPaths.includes(decodedPathname);
+        return notasFiscaisPaths.includes(decodedPathname) || decodedPathname.startsWith('/importacoes/');
       } catch (e) {
-        return notasFiscaisPaths.includes(location.pathname);
+        return notasFiscaisPaths.includes(location.pathname) || location.pathname.startsWith('/importacoes/');
       }
     },
     [location.pathname, notasFiscaisPaths]
