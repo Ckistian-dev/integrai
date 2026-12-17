@@ -149,20 +149,17 @@ const ImportacaoWizard = () => {
   // Dados auxiliares compartilhados entre os steps
   const [fornecedores, setFornecedores] = useState([]);
   const [planosContas, setPlanosContas] = useState([]);
-  const [produtos, setProdutos] = useState([]);
   const [regrasTributarias, setRegrasTributarias] = useState([]);
 
   const loadAuxiliares = useCallback(async () => {
     try {
-      const [fornRes, planosRes, prodRes, tribRes] = await Promise.all([
+      const [fornRes, planosRes, tribRes] = await Promise.all([
         api.get('/importacoes/auxiliares/fornecedores'),
         api.get('/importacoes/auxiliares/planos-contas'),
-        api.get('/generic/produtos', { params: { limit: 500 } }),
         api.get('/generic/tributacoes', { params: { limit: 200 } }),
       ]);
       setFornecedores(Array.isArray(fornRes.data) ? fornRes.data : []);
       setPlanosContas(Array.isArray(planosRes.data) ? planosRes.data : []);
-      setProdutos(Array.isArray(prodRes.data?.items) ? prodRes.data.items : []);
       setRegrasTributarias(Array.isArray(tribRes.data?.items) ? tribRes.data.items : []);
     } catch {
       toast.error('Erro ao carregar cadastros auxiliares.');
@@ -411,9 +408,10 @@ const ImportacaoWizard = () => {
   };
 
   const handleEmitirSuccess = useCallback(
-    async (updatedProcesso = null) => {
-      if (updatedProcesso && typeof updatedProcesso === 'object') {
-        const normalized = normalizeProcesso(updatedProcesso);
+    async (updatedResult = null) => {
+      const nextProcesso = updatedResult?.processo ?? updatedResult;
+      if (nextProcesso && typeof nextProcesso === 'object' && 'numero_processo' in nextProcesso) {
+        const normalized = normalizeProcesso(nextProcesso);
         setProcesso(normalized);
         setSavedSnapshot(createWizardSnapshot(normalized, {}));
         setSavedStep5Snapshot(createWizardSnapshot({}, step5Config));
@@ -586,13 +584,7 @@ const ImportacaoWizard = () => {
               fornecedores={fornecedores}
               onFornecedorCreated={(novo) => setFornecedores((prev) => [...prev, novo])}
               onImported={handleImported}
-              onSave={() => saveProcesso(null, { recalc: false, silent: false })}
-              onNext={() => handleGoToStep(2)}
-              onGoToStep={handleGoToStep}
-              saving={saving}
-              isDirty={isProcessoSavedDirty}
               isReadOnly={isReadOnly}
-              hideStepFooter
             />
           )}
 
@@ -601,14 +593,7 @@ const ImportacaoWizard = () => {
               processo={processo}
               setProcesso={setProcesso}
               fornecedores={fornecedores}
-              onPrev={() => handleGoToStep(1)}
-              onSave={() => saveProcesso(null, { recalc: true, silent: false })}
-              onNext={() => handleGoToStep(3)}
-              onGoToStep={handleGoToStep}
-              saving={saving}
-              isDirty={isProcessoSavedDirty}
               isReadOnly={isReadOnly}
-              hideStepFooter
             />
           )}
 
@@ -616,15 +601,7 @@ const ImportacaoWizard = () => {
             <Step3AdicoesItens
               processo={processo}
               setProcesso={setProcesso}
-              produtos={produtos}
-              onPrev={() => handleGoToStep(2)}
-              onSave={() => saveProcesso(null, { recalc: true, silent: false })}
-              onNext={() => handleGoToStep(4)}
-              onGoToStep={handleGoToStep}
-              saving={saving}
-              isDirty={isProcessoSavedDirty}
               isReadOnly={isReadOnly}
-              hideStepFooter
             />
           )}
 
@@ -634,16 +611,11 @@ const ImportacaoWizard = () => {
             ) : (
               <Step4SimulacaoCustos
                 processo={processo}
-                setProcesso={setProcesso}
-                produtos={produtos}
                 onRecalculate={handleRecalculate}
-                onPrev={() => handleGoToStep(3)}
-                onNext={() => handleGoToStep(5)}
                 onGoToStep={handleGoToStep}
-                saving={saving}
+                recalculating={saving}
                 isDirty={isProcessoSavedDirty}
                 isReadOnly={isReadOnly}
-                hideStepFooter
               />
             ))}
 
@@ -653,7 +625,6 @@ const ImportacaoWizard = () => {
             ) : (
               <Step5IntegracaoEmissao
                 processo={processo}
-                setProcesso={setProcesso}
                 fornecedores={fornecedores}
                 planosContas={planosContas}
                 regrasTributarias={regrasTributarias}
@@ -662,12 +633,7 @@ const ImportacaoWizard = () => {
                 registerEmitAction={registerEmitAction}
                 onEmitirSuccess={handleEmitirSuccess}
                 onGoToStep={handleGoToStep}
-                onPrev={() => handleGoToStep(4)}
-                onReload={() => processo.id_sequencial && loadProcesso(processo.id_sequencial)}
-                saving={saving}
-                isDirty={hasUnsavedChanges}
                 isReadOnly={isReadOnly}
-                hideStepFooter
               />
             ))}
         </div>
