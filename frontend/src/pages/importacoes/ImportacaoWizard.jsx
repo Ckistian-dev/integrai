@@ -126,11 +126,16 @@ const ImportacaoWizard = () => {
   const setPageHeader = outletContext?.setPageHeader;
   const isNew = !id || id === 'new';
 
+  const initialProcessRef = useRef(null);
+  if (!initialProcessRef.current) {
+    initialProcessRef.current = normalizeProcesso(createInitialProcesso());
+  }
+
   const [currentStep, setCurrentStep] = useState(1);
-  const [processo, setProcesso] = useState(() => normalizeProcesso(createInitialProcesso()));
+  const [processo, setProcesso] = useState(() => initialProcessRef.current);
   const [step5Config, setStep5Config] = useState(() => createInitialStep5Config());
   const [savedSnapshot, setSavedSnapshot] = useState(() =>
-    createWizardSnapshot(normalizeProcesso(createInitialProcesso()), {}),
+    createWizardSnapshot(initialProcessRef.current, {}),
   );
   const [savedStep5Snapshot, setSavedStep5Snapshot] = useState(() =>
     createWizardSnapshot({}, createInitialStep5Config()),
@@ -233,7 +238,7 @@ const ImportacaoWizard = () => {
 
   const breadcrumbCrumbs = useMemo(
     () => [
-      { label: 'Início', path: '/' },
+      { label: 'Home', path: '/dashboard' },
       { label: 'Notas Fiscais', path: '/notas_fiscais' },
       { label: 'Processos de Importação', path: '/importacoes' },
       { label: isNewRecord ? 'Novo processo' : processo.numero_processo || `Processo #${id}`, path: null },

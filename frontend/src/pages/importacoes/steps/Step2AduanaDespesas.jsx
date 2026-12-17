@@ -121,8 +121,9 @@ const Step2AduanaDespesas = ({
           }}
           onBlur={() => {
             const normalized = draftDecimalValue.trim() === '' ? '' : parseDecimalBrToApi(draftDecimalValue, 2);
+            const prevApi = parseDecimalBrToApi(rawApi ?? '', 2);
             setFocusedDecimalField(null);
-            if (normalized !== (rawApi ?? '')) {
+            if (normalized !== prevApi) {
               handleChange(field, normalized);
             }
           }}

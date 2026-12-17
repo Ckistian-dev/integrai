@@ -128,6 +128,18 @@ test('getImportacaoStepCompletion avalia preenchimento real das etapas', () => {
     4: true,
     5: true,
   });
+
+  const missingProductItem = {
+    ...filled,
+    itens: [{ id_produto: 55 }, { id_produto: null }],
+  };
+  assert.equal(getImportacaoStepCompletion(missingProductItem)[3], false);
+
+  const allLinkedItems = {
+    ...filled,
+    itens: [{ id_produto: 55 }, { id_produto: 78 }],
+  };
+  assert.equal(getImportacaoStepCompletion(allLinkedItems)[3], true);
 });
 
 test('validateCancelJustificativa aplica minimo 15 SEFAZ apenas para nfe_emitida e 5 para rascunhos', () => {

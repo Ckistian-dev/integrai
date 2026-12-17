@@ -142,7 +142,7 @@ const ImportacoesList = () => {
     try {
       const [procRes, fornRes] = await Promise.all([
         api.get('/importacoes', {
-          params: statusFilter ? { status: statusFilter, limit: 200 } : { limit: 200 },
+          params: statusFilter ? { status: statusFilter, limit: 500 } : { limit: 500 },
         }),
         api.get('/importacoes/auxiliares/fornecedores'),
       ]);
@@ -360,11 +360,7 @@ const ImportacoesList = () => {
         </div>
 
         {/* Tabela */}
-        <div
-          className={`bg-white rounded-lg shadow-md overflow-hidden transition-opacity ${
-            loading && processos.length > 0 ? 'opacity-60' : 'opacity-100'
-          }`}
-        >
+        <div className="bg-white rounded-lg shadow-md overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-max">
               <thead className="bg-gray-50">

@@ -149,7 +149,8 @@ export function getImportacaoStepCompletion(processo, step5Config = {}) {
     Array.isArray(p.adicoes) &&
     p.adicoes.length > 0 &&
     Array.isArray(p.itens) &&
-    p.itens.length > 0;
+    p.itens.length > 0 &&
+    p.itens.every((it) => Boolean(it?.id_produto));
 
   const step4 =
     Number(p.valor_total_nf_estimado || 0) > 0 ||

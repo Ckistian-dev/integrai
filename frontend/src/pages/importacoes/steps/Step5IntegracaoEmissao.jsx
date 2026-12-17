@@ -218,7 +218,9 @@ const Step5IntegracaoEmissao = ({
       const res = await api.post(`/importacoes/${processo.id_sequencial}/emitir-nfe`, payload);
       setEmitResult(res.data);
       setIsEmitModalOpen(false);
-      await onEmitirSuccess?.(res.data);
+      if (res.data?.nfe?.success !== false) {
+        await onEmitirSuccess?.(res.data);
+      }
       if (res.data?.nfe?.success) {
         toast.success('NF-e de importação autorizada. Estoque e contas a pagar atualizados.');
       } else {

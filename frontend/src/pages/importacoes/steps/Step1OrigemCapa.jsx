@@ -420,8 +420,9 @@ const Step1OrigemCapa = ({
               }}
               onBlur={() => {
                 const normalized = cambioDraft.trim() === '' ? '' : parseDecimalBrToApi(cambioDraft, 4);
+                const prevApi = parseDecimalBrToApi(processo.taxa_cambio ?? '', 4);
                 setIsCambioFocused(false);
-                if (normalized !== (processo.taxa_cambio ?? '')) {
+                if (normalized !== prevApi) {
                   handleFieldChange('taxa_cambio', normalized);
                 }
               }}

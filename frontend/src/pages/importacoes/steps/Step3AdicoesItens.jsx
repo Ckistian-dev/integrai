@@ -40,6 +40,8 @@ const TABLE_INPUT_CLASS =
 // Cache em memória compartilhado entre linhas e re-renderizações para evitar requisições duplicadas
 const produtoOptionCache = new Map();
 const inFlightProdutoRequests = new Map();
+let defaultProdutoOptionsCache = null;
+let inFlightDefaultProdutosPromise = null;
 
 const formatProdutoOption = (item) => {
   if (!item || item.id_sequencial === undefined || item.id_sequencial === null) return null;
@@ -51,6 +53,15 @@ const formatProdutoOption = (item) => {
     original: item,
   };
 };
+
+const mapProdutoItemsToOptions = (items) =>
+  (Array.isArray(items) ? items : [])
+    .map((item) => {
+      const opt = formatProdutoOption(item);
+      if (opt) produtoOptionCache.set(opt.value, opt);
+      return opt;
+    })
+    .filter(Boolean);
 
 const fetchProdutoOptionById = (idProduto) => {
   const id = Number(idProduto);
@@ -77,22 +88,42 @@ const fetchProdutoOptionById = (idProduto) => {
 };
 
 const loadProdutoOptions = async (inputValue) => {
+  const query = String(inputValue || '').trim();
+  if (!query) {
+    if (defaultProdutoOptionsCache) {
+      return defaultProdutoOptionsCache;
+    }
+    if (!inFlightDefaultProdutosPromise) {
+      inFlightDefaultProdutosPromise = api
+        .get('/generic/produtos', {
+          params: {
+            search_term: '',
+            limit: 50,
+            situacao: 'true',
+          },
+        })
+        .then((res) => {
+          const options = mapProdutoItemsToOptions(res.data?.items);
+          defaultProdutoOptionsCache = options;
+          return options;
+        })
+        .catch(() => [])
+        .finally(() => {
+          inFlightDefaultProdutosPromise = null;
+        });
+    }
+    return inFlightDefaultProdutosPromise;
+  }
+
   try {
     const res = await api.get('/generic/produtos', {
       params: {
-        search_term: inputValue || '',
+        search_term: query,
         limit: 50,
         situacao: 'true',
       },
     });
-    const items = Array.isArray(res.data?.items) ? res.data.items : [];
-    return items
-      .map((item) => {
-        const opt = formatProdutoOption(item);
-        if (opt) produtoOptionCache.set(opt.value, opt);
-        return opt;
-      })
-      .filter(Boolean);
+    return mapProdutoItemsToOptions(res.data?.items);
   } catch {
     return [];
   }
@@ -337,9 +368,10 @@ const Step3AdicoesItens = ({ processo, setProcesso, isReadOnly }) => {
         onBlur={() => {
           const trimmed = draftCellValue.trim();
           const normalized = trimmed === '' ? emptyFallback : parseDecimalBrToApi(trimmed, scale);
+          const prevApi = parseDecimalBrToApi(rawValue ?? '', scale);
           setFocusedCell(null);
           const finalValue = normalized === '' ? emptyFallback : normalized;
-          if (finalValue !== (rawValue ?? '')) {
+          if (finalValue !== prevApi) {
             onCommit(finalValue);
           }
         }}
@@ -647,8 +679,13 @@ const Step3AdicoesItens = ({ processo, setProcesso, isReadOnly }) => {
                             aria-label={`Unidade do item ${idx + 1}`}
                             maxLength={SEFAZ_FIELD_LIMITS.uCom}
                             disabled={isReadOnly}
-                            value={it.unidade || 'UN'}
+                            value={it.unidade ?? ''}
                             onChange={(e) => updateItem(idx, 'unidade', e.target.value)}
+                            onBlur={(e) => {
+                              if (e.target.value.trim() === '') {
+                                updateItem(idx, 'unidade', 'UN');
+                              }
+                            }}
                             className={`${TABLE_INPUT_CLASS} w-16 text-center uppercase`}
                           />
                         </td>
