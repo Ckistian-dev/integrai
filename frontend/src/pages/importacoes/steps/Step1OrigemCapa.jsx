@@ -448,7 +448,7 @@ const Step1OrigemCapa = ({
                         </label>
                         <input
                           type="text"
-                          maxLength={20}
+                          maxLength={SEFAZ_FIELD_LIMITS.idEstrangeiro}
                           value={novoFornecedor.id_estrangeiro}
                           onChange={(e) =>
                             setNovoFornecedor((p) => ({ ...p, id_estrangeiro: e.target.value }))

@@ -4969,7 +4969,11 @@ const GenericList = () => {
               Informe a justificativa para o cancelamento da NFe junto à SEFAZ (entre 15 e {SEFAZ_FIELD_LIMITS.xJust} caracteres).
             </span>
             <textarea
-              className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-red-500 focus:border-red-500"
+              className={`w-full border rounded-md p-2 text-sm focus:outline-none ${
+                cancelValidation.length > SEFAZ_FIELD_LIMITS.xJust
+                  ? 'border-red-300 focus:ring-red-500 focus:border-red-500'
+                  : 'border-gray-300 focus:ring-red-500 focus:border-red-500'
+              }`}
               rows={3}
               maxLength={SEFAZ_FIELD_LIMITS.xJust}
               placeholder="Ex: Erro na digitação dos valores dos produtos..."
@@ -4977,14 +4981,30 @@ const GenericList = () => {
               onChange={(e) => setCancelJustification(e.target.value)}
             />
             <div className="flex items-center justify-between text-xs">
-              <span className={cancelValidation.valid ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
-                {cancelValidation.length > 0 && cancelValidation.length < 15
-                  ? `Faltam ${15 - cancelValidation.length} caractere(s) válido(s)`
-                  : cancelValidation.valid
+              <span
+                className={`font-medium ${
+                  cancelValidation.valid
+                    ? 'text-emerald-600'
+                    : cancelValidation.length > SEFAZ_FIELD_LIMITS.xJust
+                    ? 'text-red-500'
+                    : 'text-amber-600'
+                }`}
+              >
+                {cancelValidation.valid
                   ? 'Justificativa válida para SEFAZ'
-                  : 'Mínimo de 15 caracteres válidos'}
+                  : cancelValidation.length === 0
+                  ? 'Mínimo de 15 caracteres válidos'
+                  : cancelValidation.length < 15
+                  ? `Faltam ${15 - cancelValidation.length} caractere(s) válido(s)`
+                  : cancelValidation.error}
               </span>
-              <span className="text-gray-500 tabular-nums">
+              <span
+                className={`tabular-nums ${
+                  cancelValidation.length > SEFAZ_FIELD_LIMITS.xJust
+                    ? 'text-red-500 font-medium'
+                    : 'text-gray-500'
+                }`}
+              >
                 {cancelValidation.length} / {SEFAZ_FIELD_LIMITS.xJust}
               </span>
             </div>
@@ -5006,7 +5026,11 @@ const GenericList = () => {
               (entre 15 e {SEFAZ_FIELD_LIMITS.xCorrecao} caracteres).
             </span>
             <textarea
-              className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+              className={`w-full border rounded-md p-2 text-sm focus:outline-none ${
+                cceValidation.length > SEFAZ_FIELD_LIMITS.xCorrecao
+                  ? 'border-red-300 focus:ring-red-500 focus:border-red-500'
+                  : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'
+              }`}
               rows={4}
               maxLength={SEFAZ_FIELD_LIMITS.xCorrecao}
               placeholder="Ex: Onde se lê peso bruto 10kg, leia-se peso bruto 12kg..."
@@ -5014,14 +5038,30 @@ const GenericList = () => {
               onChange={(e) => setCceText(e.target.value)}
             />
             <div className="flex items-center justify-between text-xs">
-              <span className={cceValidation.valid ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
-                {cceValidation.length > 0 && cceValidation.length < 15
-                  ? `Faltam ${15 - cceValidation.length} caractere(s) válido(s)`
-                  : cceValidation.valid
+              <span
+                className={`font-medium ${
+                  cceValidation.valid
+                    ? 'text-emerald-600'
+                    : cceValidation.length > SEFAZ_FIELD_LIMITS.xCorrecao
+                    ? 'text-red-500'
+                    : 'text-amber-600'
+                }`}
+              >
+                {cceValidation.valid
                   ? 'Texto válido para SEFAZ'
-                  : 'Mínimo de 15 caracteres válidos'}
+                  : cceValidation.length === 0
+                  ? 'Mínimo de 15 caracteres válidos'
+                  : cceValidation.length < 15
+                  ? `Faltam ${15 - cceValidation.length} caractere(s) válido(s)`
+                  : cceValidation.error}
               </span>
-              <span className="text-gray-500 tabular-nums">
+              <span
+                className={`tabular-nums ${
+                  cceValidation.length > SEFAZ_FIELD_LIMITS.xCorrecao
+                    ? 'text-red-500 font-medium'
+                    : 'text-gray-500'
+                }`}
+              >
                 {cceValidation.length} / {SEFAZ_FIELD_LIMITS.xCorrecao}
               </span>
             </div>

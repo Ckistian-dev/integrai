@@ -24,6 +24,7 @@ test('sanitizeGenericFormPayload sanitiza campos fiscais sem truncar campos ilim
     { name: 'descricao', type: 'text', xml_max_length: 120, fiscal_sanitize: true },
     { name: 'observacoes_nf', type: 'textarea', xml_max_length: 5000, fiscal_sanitize: true },
     { name: 'observacao', type: 'textarea', fiscal_sanitize: true },
+    { name: 'observacoes', type: 'textarea', fiscal_sanitize: true },
     { name: 'email', type: 'email', max_length: 60, fiscal_sanitize: true },
     { name: 'cep', type: 'text', max_length: 9, fiscal_sanitize: true },
     { name: 'senha', type: 'text', ui_type: 'password' },
@@ -36,6 +37,7 @@ test('sanitizeGenericFormPayload sanitiza campos fiscais sem truncar campos ilim
       descricao: longDesc,
       observacoes_nf: 'Obs 1\nObs 2\tOk',
       observacao: 'Nota interna 1\nNota interna 2 🚀',
+      observacoes: 'Obs plural 1\nObs plural 2 🚀',
       email: `  ${'x'.repeat(55)}@test.com  `,
       cep: ' 80010-000 ',
       senha: '  Keep\tRaw! 🚀 ',
@@ -52,12 +54,27 @@ test('sanitizeGenericFormPayload sanitiza campos fiscais sem truncar campos ilim
   assert.equal(payload.descricao.startsWith('Produto "Especial" Linha 2 '), true);
   assert.equal(payload.observacoes_nf, 'Obs 1; Obs 2; Ok');
   assert.equal(payload.observacao, 'Nota interna 1\nNota interna 2');
+  assert.equal(payload.observacoes, 'Obs plural 1\nObs plural 2');
   assert.equal(payload.email.length, 60);
   assert.equal(payload.cep, '80010-000');
   assert.equal(payload.senha, '  Keep\tRaw! 🚀 ');
   assert.equal(payload.url_logo, 'https://example.com/logo?a=1&b=2');
   assert.equal(payload.campo_extra_nao_listado, '  keep  ');
   assert.equal(payload.vazio_nulo, null);
+});
+
+test('sanitizeGenericFormPayload deixa strings intactas em modelos não-fiscais sem fiscal_sanitize', () => {
+  const fields = [
+    { name: 'nome', type: 'text' },
+    { name: 'bio', type: 'textarea' },
+  ];
+  const payload = sanitizeGenericFormPayload(
+    { nome: '  João 🚀  ', bio: 'Linha 1\nLinha 2 — ok' },
+    fields,
+    'usuarios',
+  );
+  assert.equal(payload.nome, '  João 🚀  ');
+  assert.equal(payload.bio, 'Linha 1\nLinha 2 — ok');
 });
 
 test('parseFastApiErrors converte lista 422 do FastAPI em fieldErrors e resumo legível', () => {
@@ -78,6 +95,21 @@ test('parseFastApiErrors converte lista 422 do FastAPI em fieldErrors e resumo l
   assert.equal(
     parsed.summary,
     'CNPJ: CNPJ informado é inválido.; CEP: String should have at most 9 characters',
+  );
+
+  const nestedAndRootParsed = parseFastApiErrors(
+    [
+      { loc: ['body', 'itens', 0, 'descricao'], msg: 'String should have at least 1 character' },
+      { loc: ['body'], msg: 'Value error, Total dos itens diverge do valor da nota.' },
+    ],
+    [{ name: 'itens', label: 'Itens' }],
+  );
+  assert.deepEqual(nestedAndRootParsed.fieldErrors, {
+    itens: 'String should have at least 1 character',
+  });
+  assert.equal(
+    nestedAndRootParsed.summary,
+    'Itens: String should have at least 1 character; Total dos itens diverge do valor da nota.',
   );
 
   const strParsed = parseFastApiErrors('Erro de negócio SEFAZ');

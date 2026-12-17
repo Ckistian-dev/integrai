@@ -396,7 +396,11 @@ const ModalInutilizarNFe = ({
                       </label>
                       <span
                         className={`text-xs font-semibold ${
-                          isJustificativaValid ? 'text-emerald-600' : 'text-amber-600'
+                          isJustificativaValid
+                            ? 'text-emerald-600'
+                            : justLength > SEFAZ_FIELD_LIMITS.xJust
+                            ? 'text-red-500'
+                            : 'text-amber-600'
                         }`}
                       >
                         {justLength} / {SEFAZ_FIELD_LIMITS.xJust} caracteres (mín. 15)
@@ -410,15 +414,23 @@ const ModalInutilizarNFe = ({
                       maxLength={SEFAZ_FIELD_LIMITS.xJust}
                       placeholder="Ex: Pulo de numeração devido a falha de transmissão ou erro operacional na sequência..."
                       className={`w-full text-sm border rounded-lg p-2.5 focus:ring-2 focus:outline-none transition-colors ${
-                        justLength > 0 && !isJustificativaValid
+                        justLength > SEFAZ_FIELD_LIMITS.xJust
+                          ? 'border-red-300 focus:ring-red-400 focus:border-red-400'
+                          : justLength > 0 && !isJustificativaValid
                           ? 'border-amber-400 focus:ring-amber-400'
                           : 'border-gray-300 focus:ring-rose-500 focus:border-rose-500'
                       }`}
                       required
                     />
                     {!isJustificativaValid && justLength > 0 && (
-                      <p className="text-[11px] text-amber-600 mt-1">
-                        Faltam {15 - justLength} caractere(s) para atingir o mínimo exigido pela SEFAZ.
+                      <p
+                        className={`text-[11px] mt-1 ${
+                          justLength > SEFAZ_FIELD_LIMITS.xJust ? 'text-red-500' : 'text-amber-600'
+                        }`}
+                      >
+                        {justLength < 15
+                          ? `Faltam ${15 - justLength} caractere(s) para atingir o mínimo exigido pela SEFAZ.`
+                          : justValidation.error}
                       </p>
                     )}
                   </div>
