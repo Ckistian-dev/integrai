@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../../api/axiosConfig';
+import { isValidCnpj } from '../../utils/validators';
+import { sanitizeImportacaoPayload, parseFastApiErrors } from '../../utils/fiscalFormHelpers';
 import Step1OrigemCapa from './steps/Step1OrigemCapa';
 import Step2AduanaDespesas from './steps/Step2AduanaDespesas';
 import Step3AdicoesItens from './steps/Step3AdicoesItens';
@@ -123,49 +125,19 @@ const ImportacaoWizard = () => {
 
   const isReadOnly = processo.status === 'nfe_emitida' || processo.status === 'cancelado';
 
-  const sanitizePayload = (proc) => {
-    const cleanDate = (v) => (v ? v : null);
-    const cleanStr = (v) => (v === '' ? null : v);
-    return {
-      numero_processo: proc.numero_processo || `IMP-${Date.now()}`,
-      modalidade: proc.modalidade || 'DI',
-      status: proc.status || 'rascunho',
-      id_fornecedor: proc.id_fornecedor ? Number(proc.id_fornecedor) : null,
-      id_despachante: proc.id_despachante ? Number(proc.id_despachante) : null,
-      id_adquirente_encomendante: proc.id_adquirente_encomendante
-        ? Number(proc.id_adquirente_encomendante)
-        : null,
-      moeda: (proc.moeda || 'USD').toUpperCase().slice(0, 3),
-      taxa_cambio: Number(proc.taxa_cambio || 1),
-      criterio_rateio: proc.criterio_rateio || 'valor',
-      numero_di: cleanStr(proc.numero_di),
-      data_registro: cleanDate(proc.data_registro),
-      local_desembaraco: cleanStr(proc.local_desembaraco),
-      uf_desembaraco: cleanStr(proc.uf_desembaraco),
-      data_desembaraco: cleanDate(proc.data_desembaraco),
-      via_transporte: cleanStr(proc.via_transporte),
-      valor_afrmm: Number(proc.valor_afrmm || 0),
-      tipo_intermedio: cleanStr(proc.tipo_intermedio),
-      cnpj_terceiro: cleanStr(proc.cnpj_terceiro),
-      uf_terceiro: cleanStr(proc.uf_terceiro),
-      codigo_exportador: cleanStr(proc.codigo_exportador),
-      valor_frete_intl: Number(proc.valor_frete_intl || 0),
-      valor_seguro_intl: Number(proc.valor_seguro_intl || 0),
-      valor_siscomex: Number(proc.valor_siscomex || 0),
-      valor_capatazia: Number(proc.valor_capatazia || 0),
-      valor_despachante: Number(proc.valor_despachante || 0),
-      outras_despesas_aduaneiras: Number(proc.outras_despesas_aduaneiras || 0),
-      observacoes: cleanStr(proc.observacoes),
-      adicoes: Array.isArray(proc.adicoes) ? proc.adicoes : [],
-      itens: Array.isArray(proc.itens) ? proc.itens : [],
-    };
-  };
-
   const saveProcesso = async (nextData = null, { recalc = false, silent = false } = {}) => {
     const merged = nextData ? { ...processo, ...nextData } : processo;
+    const payload = sanitizeImportacaoPayload(merged);
+
+    if ((payload.tipo_intermedio === '2' || payload.tipo_intermedio === '3') && payload.cnpj_terceiro) {
+      if (!isValidCnpj(payload.cnpj_terceiro)) {
+        toast.error('CNPJ do adquirente/encomendante (terceiro) é inválido.');
+        return null;
+      }
+    }
+
     setSaving(true);
     try {
-      const payload = sanitizePayload(merged);
       let saved;
       if (!merged.id_sequencial) {
         const res = await api.post('/importacoes', payload);
@@ -185,7 +157,7 @@ const ImportacaoWizard = () => {
       if (!silent) toast.success('Rascunho salvo.');
       return saved;
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Erro ao salvar processo de importação.');
+      toast.error(parseFastApiErrors(err.response?.data?.detail).summary || 'Erro ao salvar processo de importação.');
       return null;
     } finally {
       setSaving(false);

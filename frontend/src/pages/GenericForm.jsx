@@ -18,6 +18,7 @@ import {
   shouldTriggerCepLookup,
 } from '../utils/cepLookup';
 import { isPedidoImportado } from '../utils/pedidoCalculos';
+import { sanitizeGenericFormPayload, parseFastApiErrors } from '../utils/fiscalFormHelpers';
 
 const GenericForm = ({ modelName: propModelName, propId }) => {
   const { modelName: paramModelName, id: paramId } = useParams();
@@ -901,7 +902,7 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
     }
 
     try {
-      const payload = { ...formData };
+      const payload = sanitizeGenericFormPayload(formData, allFields, modelName);
       if (payload.cpf_cnpj) {
         const cleanDoc = String(payload.cpf_cnpj).replace(/[^a-zA-Z0-9]/g, '');
         if (cleanDoc.length === 11) {
@@ -955,16 +956,18 @@ const GenericForm = ({ modelName: propModelName, propId }) => {
       // Sucesso, volta para a página anterior
       navigate(-1);
     } catch (err) {
-      const backendMessage = err.response?.data?.detail;
+      const backendDetail = err.response?.data?.detail;
+      const parsedError = parseFastApiErrors(backendDetail, allFields);
 
       if (err.response && err.response.status === 422) {
-        toast.error('Erro de validação. Verifique os campos.');
-        // Idealmente, o backend retornaria os erros por campo
-        // setFormErrors(err.response.data.detail);
-      } else if (err.response && err.response.status === 400 && backendMessage) {
-        toast.error(backendMessage);
+        if (Object.keys(parsedError.fieldErrors).length > 0) {
+          setFormErrors(parsedError.fieldErrors);
+        }
+        toast.error(parsedError.summary || 'Erro de validação. Verifique os campos.');
+      } else if (err.response && err.response.status === 400 && parsedError.summary) {
+        toast.error(parsedError.summary);
       } else {
-        toast.error('Erro ao salvar. Tente novamente.');
+        toast.error(parsedError.summary || 'Erro ao salvar. Tente novamente.');
       }
     } finally {
       setIsSaving(false);

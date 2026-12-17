@@ -22,6 +22,8 @@ import ModalInutilizarNFe from '../components/nfe/ModalInutilizarNFe';
 import ModalHistoricoInutilizacoes from '../components/nfe/ModalHistoricoInutilizacoes';
 import { DefaultFiltersInput } from '../components/ui/InputFields';
 import { getDefaultSortForModel, normalizeLoadedSortForModel } from '../utils/tiktokListDefaults';
+import { SEFAZ_FIELD_LIMITS, validateSefazEventText } from '../utils/fiscalSanitizer';
+import { parseFastApiErrors } from '../utils/fiscalFormHelpers';
 import {
   Plus,
   Edit,
@@ -459,6 +461,28 @@ const GenericList = () => {
   // --- ESTADOS PARA CARTA DE CORREÇÃO ---
   const [isCCeModalOpen, setIsCCeModalOpen] = useState(false);
   const [cceText, setCceText] = useState('');
+
+  const cancelValidation = useMemo(
+    () =>
+      validateSefazEventText(cancelJustification, {
+        minLength: 15,
+        maxLength: SEFAZ_FIELD_LIMITS.xJust,
+        label: 'Justificativa do cancelamento',
+        newlineSeparator: ' ',
+      }),
+    [cancelJustification]
+  );
+
+  const cceValidation = useMemo(
+    () =>
+      validateSefazEventText(cceText, {
+        minLength: 15,
+        maxLength: SEFAZ_FIELD_LIMITS.xCorrecao,
+        label: 'Texto da Carta de Correção',
+        newlineSeparator: '; ',
+      }),
+    [cceText]
+  );
 
   // --- ESTADO PARA DEVOLUÇÃO ---
   const [isDevolucaoModalOpen, setIsDevolucaoModalOpen] = useState(false);
@@ -2019,13 +2043,13 @@ const GenericList = () => {
   };
 
   const handleConfirmCancelNFe = async () => {
-    if (cancelJustification.length < 15) {
-      toast.warning("A justificativa deve ter pelo menos 15 caracteres.");
+    if (!cancelValidation.valid) {
+      toast.warning(cancelValidation.error);
       return;
     }
     try {
       const targetId = selectedItem?.id_sequencial ?? selectedRowId;
-      await api.post(`/nfe/cancelar/${targetId}`, { justificativa: cancelJustification });
+      await api.post(`/nfe/cancelar/${targetId}`, { justificativa: cancelValidation.sanitized });
       toast.success("NFe Cancelada com sucesso!");
       // Remove da lista pois o status mudou para Cancelado
       setData(data.filter(i => i.id !== selectedRowId && i.id_sequencial !== targetId && i.id !== targetId));
@@ -2033,7 +2057,7 @@ const GenericList = () => {
       setSelectedRowIds([]);
       setIsCancelNFeModalOpen(false);
     } catch (err) {
-      const msg = err.response?.data?.detail || "Erro ao cancelar NFe.";
+      const msg = parseFastApiErrors(err.response?.data?.detail).summary || "Erro ao cancelar NFe.";
       toast.error(msg);
     }
   };
@@ -2046,13 +2070,13 @@ const GenericList = () => {
   };
 
   const handleConfirmCCe = async () => {
-    if (cceText.length < 15) {
-      toast.warning("O texto da correção deve ter pelo menos 15 caracteres.");
+    if (!cceValidation.valid) {
+      toast.warning(cceValidation.error);
       return;
     }
     try {
       const targetId = selectedItem?.id_sequencial ?? selectedRowId;
-      const res = await api.post(`/nfe/corrigir/${targetId}`, { correcao: cceText });
+      const res = await api.post(`/nfe/corrigir/${targetId}`, { correcao: cceValidation.sanitized });
       toast.success(res.data.message || "Carta de Correção registrada com sucesso!");
 
       // --- LÓGICA PARA ABRIR O PDF DA CARTA DE CORREÇÃO ---
@@ -2075,7 +2099,7 @@ const GenericList = () => {
 
       setIsCCeModalOpen(false);
     } catch (err) {
-      const msg = err.response?.data?.detail || "Erro ao registrar Carta de Correção.";
+      const msg = parseFastApiErrors(err.response?.data?.detail).summary || "Erro ao registrar Carta de Correção.";
       toast.error(msg);
     }
   };
@@ -4940,17 +4964,30 @@ const GenericList = () => {
           variant="danger"
           confirmText="Confirmar Cancelamento"
         >
-          <div className="space-y-3">
-            <p className="text-sm text-gray-600">
-              Informe a justificativa para o cancelamento da NFe junto à SEFAZ (Mínimo 15 caracteres).
-            </p>
+          <div className="space-y-2.5">
+            <span className="block text-sm text-gray-600">
+              Informe a justificativa para o cancelamento da NFe junto à SEFAZ (entre 15 e {SEFAZ_FIELD_LIMITS.xJust} caracteres).
+            </span>
             <textarea
               className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-red-500 focus:border-red-500"
               rows={3}
+              maxLength={SEFAZ_FIELD_LIMITS.xJust}
               placeholder="Ex: Erro na digitação dos valores dos produtos..."
               value={cancelJustification}
               onChange={(e) => setCancelJustification(e.target.value)}
             />
+            <div className="flex items-center justify-between text-xs">
+              <span className={cancelValidation.valid ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
+                {cancelValidation.length > 0 && cancelValidation.length < 15
+                  ? `Faltam ${15 - cancelValidation.length} caractere(s) válido(s)`
+                  : cancelValidation.valid
+                  ? 'Justificativa válida para SEFAZ'
+                  : 'Mínimo de 15 caracteres válidos'}
+              </span>
+              <span className="text-gray-500 tabular-nums">
+                {cancelValidation.length} / {SEFAZ_FIELD_LIMITS.xJust}
+              </span>
+            </div>
           </div>
         </Modal>
 
@@ -4963,18 +5000,31 @@ const GenericList = () => {
           variant="info"
           confirmText="Enviar Correção"
         >
-          <div className="space-y-3">
-            <p className="text-sm text-gray-600">
-              Digite a correção a ser considerada. A correção mais recente substitui as anteriores.
-              (Mínimo 15 caracteres).
-            </p>
+          <div className="space-y-2.5">
+            <span className="block text-sm text-gray-600">
+              Digite a correção a ser considerada. A correção mais recente substitui as anteriores
+              (entre 15 e {SEFAZ_FIELD_LIMITS.xCorrecao} caracteres).
+            </span>
             <textarea
               className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-blue-500 focus:border-blue-500"
               rows={4}
+              maxLength={SEFAZ_FIELD_LIMITS.xCorrecao}
               placeholder="Ex: Onde se lê peso bruto 10kg, leia-se peso bruto 12kg..."
               value={cceText}
               onChange={(e) => setCceText(e.target.value)}
             />
+            <div className="flex items-center justify-between text-xs">
+              <span className={cceValidation.valid ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
+                {cceValidation.length > 0 && cceValidation.length < 15
+                  ? `Faltam ${15 - cceValidation.length} caractere(s) válido(s)`
+                  : cceValidation.valid
+                  ? 'Texto válido para SEFAZ'
+                  : 'Mínimo de 15 caracteres válidos'}
+              </span>
+              <span className="text-gray-500 tabular-nums">
+                {cceValidation.length} / {SEFAZ_FIELD_LIMITS.xCorrecao}
+              </span>
+            </div>
           </div>
         </Modal>
 

@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../../../api/axiosConfig';
+import { SEFAZ_FIELD_LIMITS, sanitizeSefazText } from '../../../utils/fiscalSanitizer';
+import { parseFastApiErrors } from '../../../utils/fiscalFormHelpers';
 
 const MOEDAS = ['USD', 'EUR', 'CNY', 'GBP', 'JPY', 'CHF', 'CAD', 'BRL'];
 
@@ -64,7 +66,7 @@ const Step1OrigemCapa = ({
         `Arquivo importado! ${(res.data.adicoes || []).length} adição(ões) e ${(res.data.itens || []).length} item(ns) extraídos.`
       );
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Falha ao ler arquivo DI/DUIMP.');
+      toast.error(parseFastApiErrors(err.response?.data?.detail).summary || 'Falha ao ler arquivo DI/DUIMP.');
     } finally {
       setUploading(false);
     }
@@ -79,8 +81,16 @@ const Step1OrigemCapa = ({
 
   const handleCreateFornecedorEX = async (e) => {
     e.preventDefault();
-    if (!novoFornecedor.nome_razao.trim()) {
+    const nomeRazao = sanitizeSefazText(novoFornecedor.nome_razao);
+    if (!nomeRazao) {
       toast.warning('Informe a razão social do fornecedor.');
+      return;
+    }
+    const idEstrangeiro = sanitizeSefazText(novoFornecedor.id_estrangeiro, {
+      maxLength: SEFAZ_FIELD_LIMITS.idEstrangeiro,
+    }).replace(/\s+/g, '');
+    if (idEstrangeiro && idEstrangeiro.length < 5) {
+      toast.warning('ID Estrangeiro deve ter entre 5 e 20 caracteres quando preenchido.');
       return;
     }
     setSavingFornecedor(true);
@@ -89,12 +99,12 @@ const Step1OrigemCapa = ({
         tipo_pessoa: 'juridica',
         tipo_cadastro: 'fornecedor',
         estado: 'EX',
-        nome_razao: novoFornecedor.nome_razao.trim(),
-        id_estrangeiro: novoFornecedor.id_estrangeiro.trim() || null,
-        codigo_pais: novoFornecedor.codigo_pais.trim() || null,
-        nome_pais: novoFornecedor.nome_pais.trim() || null,
-        cidade: novoFornecedor.cidade.trim() || null,
-        email: novoFornecedor.email.trim() || null,
+        nome_razao: nomeRazao,
+        id_estrangeiro: idEstrangeiro || null,
+        codigo_pais: sanitizeSefazText(novoFornecedor.codigo_pais, { maxLength: 4 }) || null,
+        nome_pais: sanitizeSefazText(novoFornecedor.nome_pais) || null,
+        cidade: sanitizeSefazText(novoFornecedor.cidade) || null,
+        email: sanitizeSefazText(novoFornecedor.email, { maxLength: SEFAZ_FIELD_LIMITS.email }) || null,
         situacao: true,
       });
       const created = res.data;
@@ -117,7 +127,7 @@ const Step1OrigemCapa = ({
         email: '',
       });
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Erro ao cadastrar fornecedor EX.');
+      toast.error(parseFastApiErrors(err.response?.data?.detail).summary || 'Erro ao cadastrar fornecedor EX.');
     } finally {
       setSavingFornecedor(false);
     }
@@ -224,6 +234,7 @@ const Step1OrigemCapa = ({
           </label>
           <input
             type="text"
+            maxLength={50}
             disabled={isReadOnly}
             value={processo.numero_processo || ''}
             onChange={(e) => handleFieldChange('numero_processo', e.target.value)}
@@ -254,6 +265,7 @@ const Step1OrigemCapa = ({
           </label>
           <input
             type="text"
+            maxLength={SEFAZ_FIELD_LIMITS.nDI}
             disabled={isReadOnly}
             value={processo.numero_di || ''}
             onChange={(e) => handleFieldChange('numero_di', e.target.value)}

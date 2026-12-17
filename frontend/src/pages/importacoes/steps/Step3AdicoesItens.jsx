@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft, ArrowRight, Plus, Trash2, Save, Loader2 } from 'lucide-react';
+import { SEFAZ_FIELD_LIMITS } from '../../../utils/fiscalSanitizer';
 
 const CFOPS_IMPORTACAO = [
   { code: '3101', label: '3101 - Compra p/ industrialização' },
@@ -267,6 +268,7 @@ const Step3AdicoesItens = ({
                 <tr>
                   <th className="px-2 py-2 text-center w-14">Adic.</th>
                   <th className="px-2 py-2 text-left min-w-[200px]">Produto ERP</th>
+                  <th className="px-2 py-2 text-left min-w-[120px]">Cód. Fabricante</th>
                   <th className="px-2 py-2 text-left min-w-[180px]">Descrição DI/NF-e</th>
                   <th className="px-2 py-2 text-left w-24">NCM</th>
                   <th className="px-2 py-2 text-left w-28">CFOP</th>
@@ -313,11 +315,27 @@ const Step3AdicoesItens = ({
                     <td className="px-2 py-1.5">
                       <input
                         type="text"
+                        maxLength={SEFAZ_FIELD_LIMITS.cFabricante}
+                        disabled={isReadOnly}
+                        value={it.codigo_fabricante || ''}
+                        onChange={(e) => updateItem(idx, 'codigo_fabricante', e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full rounded border border-gray-300 px-2 py-1 font-mono disabled:bg-gray-100"
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        type="text"
                         disabled={isReadOnly}
                         value={it.descricao || ''}
                         onChange={(e) => updateItem(idx, 'descricao', e.target.value)}
                         className="w-full rounded border border-gray-300 px-2 py-1 disabled:bg-gray-100"
                       />
+                      {(it.descricao || '').length > SEFAZ_FIELD_LIMITS.xProd && (
+                        <span className="mt-0.5 inline-block text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                          {(it.descricao || '').length}/{SEFAZ_FIELD_LIMITS.xProd} chars (XML truncará)
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-1.5">
                       <input

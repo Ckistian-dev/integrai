@@ -5,6 +5,8 @@ import api from '../../api/axiosConfig';
 import { toast } from 'react-toastify';
 import AsyncSelect from 'react-select/async';
 import AsyncCreatableSelect from 'react-select/async-creatable';
+import { SEFAZ_FIELD_LIMITS, sanitizeSefazText } from '../../utils/fiscalSanitizer';
+import { parseFastApiErrors } from '../../utils/fiscalFormHelpers';
 
 const OPCOES_PAGAMENTO = [
   { value: '01', label: 'Dinheiro' },
@@ -231,33 +233,40 @@ const ModalImportacaoDfe = ({ isOpen, onClose, notaId, onSuccess }) => {
       onSuccess();
       onClose();
     } catch (e) { 
-      toast.error(e.response?.data?.detail || "Falha na importação."); 
+      toast.error(parseFastApiErrors(e.response?.data?.detail).summary || "Falha na importação."); 
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleCreateProduct = async (idx, item) => {
-    const copy = [...mapeamento];
-    copy[idx].isCreating = true;
-    setMapeamento(copy);
+    const sanitizedSkuFornecedor = sanitizeSefazText(item.sku_fornecedor, {
+      maxLength: SEFAZ_FIELD_LIMITS.cProd,
+    });
+    const sanitizedDescricao = sanitizeSefazText(item.descricao);
+    if (!sanitizedDescricao) {
+      toast.error('Descrição do produto inválida ou vazia após sanitização.');
+      return;
+    }
+
+    setMapeamento(prev => prev.map((m, i) => i === idx ? { ...m, isCreating: true } : m));
 
     try {
       const res = await api.post('/generic/produtos', {
-        sku: item.sku_fornecedor || `NFE-${Date.now().toString().slice(-6)}`,
-        descricao: item.descricao,
+        sku: sanitizedSkuFornecedor || `NFE-${Date.now().toString().slice(-6)}`,
+        descricao: sanitizedDescricao,
         unidade: 'un',
         tipo_produto: 'mercadoria de revenda',
         origem: 'nacional',
         ipi_aliquota: 0,
         estoque_negativo: false,
         situacao: true,
-        variacoes: item.sku_fornecedor ? [item.sku_fornecedor] : []
+        variacoes: sanitizedSkuFornecedor ? [sanitizedSkuFornecedor] : []
       });
       toast.success('Produto criado com sucesso!');
       setMapeamento(prev => prev.map((m, i) => i === idx ? { ...m, id_produto_erp: res.data.id_sequencial, isCreating: false } : m));
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Erro ao criar produto. Verifique se o SKU já existe.');
+      toast.error(parseFastApiErrors(err.response?.data?.detail).summary || 'Erro ao criar produto. Verifique se o SKU já existe.');
       setMapeamento(prev => prev.map((m, i) => i === idx ? { ...m, isCreating: false } : m));
     }
   };

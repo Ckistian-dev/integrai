@@ -212,7 +212,7 @@ export const TextInput = React.forwardRef(({
 }, ref) => {
 
   // Props específicas dos metadados
-  const { label, name, type, required, placeholder, format_mask } = field;
+  const { label, name, type, required, placeholder, format_mask, max_length, xml_max_length } = field || {};
 
   // Acessa o ref que o IMaskInput espera: inputRef (do IMask) ou ref (do forwardRef padrão)
   const finalRef = inputRef || ref;
@@ -237,6 +237,9 @@ export const TextInput = React.forwardRef(({
     return acc;
   }, {});
 
+  const currentLength = String(filteredInputProps.value ?? '').length;
+  const showXmlLimitWarning = Boolean(xml_max_length && currentLength > xml_max_length);
+
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between mb-1.5">
@@ -254,19 +257,27 @@ export const TextInput = React.forwardRef(({
         autoComplete="off"
         ref={finalRef}
         required={required}
+        maxLength={max_length || undefined}
         placeholder={placeholder || field?.placeholder || ''}
         className={`w-full h-[38px] px-3 py-1.5 border border-gray-300 rounded-md shadow-2xs text-sm text-gray-800 bg-white placeholder-gray-400 
                     focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500
                     ${error ? 'border-red-500 focus:ring-red-500' : ''}`}
         {...filteredInputProps}
       />
+      {showXmlLimitWarning && (
+        <span className="mt-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 inline-flex items-center w-fit">
+          {currentLength}/{xml_max_length} chars (XML SEFAZ truncará para {xml_max_length})
+        </span>
+      )}
     </div>
   );
 });
 
 /** * Componente de TextArea * Para campos de texto longo. */
 export const TextAreaInput = ({ field, value, onChange, error, modelName, ...props }) => {
-  const { label, name, required, placeholder } = field;
+  const { label, name, required, placeholder, max_length, xml_max_length } = field || {};
+  const currentLength = String(value ?? '').length;
+  const showXmlLimitWarning = Boolean(xml_max_length && currentLength > xml_max_length);
 
   return (
     <div className="flex flex-col">
@@ -283,6 +294,7 @@ export const TextAreaInput = ({ field, value, onChange, error, modelName, ...pro
         value={value || ''}
         onChange={onChange}
         required={required}
+        maxLength={max_length || undefined}
         placeholder={placeholder || `Digite ${label.toLowerCase()}...`}
         rows={5}
         className={`w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400 
@@ -290,6 +302,11 @@ export const TextAreaInput = ({ field, value, onChange, error, modelName, ...pro
                     ${error ? 'border-red-500' : ''}`}
         {...props}
       />
+      {showXmlLimitWarning && (
+        <span className="mt-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 inline-flex items-center w-fit">
+          {currentLength}/{xml_max_length} chars (XML SEFAZ truncará para {xml_max_length})
+        </span>
+      )}
     </div>
   );
 };

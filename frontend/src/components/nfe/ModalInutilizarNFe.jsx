@@ -3,6 +3,8 @@ import { Transition, Dialog } from '@headlessui/react';
 import { X, FileX, AlertTriangle, Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../../api/axiosConfig';
+import { SEFAZ_FIELD_LIMITS, validateSefazEventText } from '../../utils/fiscalSanitizer';
+import { parseFastApiErrors } from '../../utils/fiscalFormHelpers';
 
 const ModalInutilizarNFe = ({
   isOpen,
@@ -96,7 +98,13 @@ const ModalInutilizarNFe = ({
     const nFinal = parseInt(numeroFinal, 10);
     const nSerie = parseInt(serie, 10);
     const nAno = parseInt(ano, 10);
-    const just = justificativa.trim();
+    const justResult = validateSefazEventText(justificativa, {
+      minLength: 15,
+      maxLength: SEFAZ_FIELD_LIMITS.xJust,
+      label: 'Justificativa',
+      newlineSeparator: ' ',
+    });
+    const just = justResult.sanitized;
 
     if (isNaN(nInicial) || nInicial <= 0 || nInicial > 999999999) {
       toast.warning('Informe um Número Inicial válido (entre 1 e 999.999.999).');
@@ -123,8 +131,8 @@ const ModalInutilizarNFe = ({
       return;
     }
 
-    if (just.length < 15) {
-      toast.warning('A justificativa deve conter no mínimo 15 caracteres (exigência SEFAZ).');
+    if (!justResult.valid) {
+      toast.warning(justResult.error);
       return;
     }
 
@@ -178,10 +186,7 @@ const ModalInutilizarNFe = ({
 
       onClose();
     } catch (err) {
-      const rawDetail = err.response?.data?.detail;
-      const formattedDetail = Array.isArray(rawDetail)
-        ? rawDetail.map((d) => d?.msg || JSON.stringify(d)).join('; ')
-        : rawDetail;
+      const formattedDetail = parseFastApiErrors(err.response?.data?.detail).summary;
       const errorDetail =
         formattedDetail ||
         err.response?.data?.xmotivo ||
@@ -193,8 +198,14 @@ const ModalInutilizarNFe = ({
     }
   };
 
-  const justLength = justificativa.trim().length;
-  const isJustificativaValid = justLength >= 15;
+  const justValidation = validateSefazEventText(justificativa, {
+    minLength: 15,
+    maxLength: SEFAZ_FIELD_LIMITS.xJust,
+    label: 'Justificativa',
+    newlineSeparator: ' ',
+  });
+  const justLength = justValidation.length;
+  const isJustificativaValid = justValidation.valid;
 
   return (
     <Transition.Root show={isOpen} as={Fragment}>
@@ -388,7 +399,7 @@ const ModalInutilizarNFe = ({
                           isJustificativaValid ? 'text-emerald-600' : 'text-amber-600'
                         }`}
                       >
-                        {justLength} / 15 caracteres mínimos
+                        {justLength} / {SEFAZ_FIELD_LIMITS.xJust} caracteres (mín. 15)
                       </span>
                     </div>
                     <textarea
@@ -396,7 +407,7 @@ const ModalInutilizarNFe = ({
                       value={justificativa}
                       onChange={(e) => setJustificativa(e.target.value)}
                       disabled={isLoading}
-                      maxLength={255}
+                      maxLength={SEFAZ_FIELD_LIMITS.xJust}
                       placeholder="Ex: Pulo de numeração devido a falha de transmissão ou erro operacional na sequência..."
                       className={`w-full text-sm border rounded-lg p-2.5 focus:ring-2 focus:outline-none transition-colors ${
                         justLength > 0 && !isJustificativaValid
