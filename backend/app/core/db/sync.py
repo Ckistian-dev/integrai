@@ -1,6 +1,9 @@
+import json
 import logging
+from typing import Any
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 import app.core.db.models as models
 
 logger = logging.getLogger(__name__)
@@ -651,6 +654,163 @@ def fix_legacy_foreign_keys(engine: Engine):
             logger.warning(f"[MIGRAÇÃO] Não foi possível criar FK composta '{new_constraint_name}' em '{tbl}': {e}")
 
 
+_INVALID_ITEM_DESCRIPTIONS = {
+    "erro ao carregar produto",
+    "carregando...",
+    "produto não encontrado",
+}
+_TRANSIENT_ITEM_UI_KEYS = (
+    "temEstoque",
+    "estoqueOpcoes",
+    "retiradasSelecionadas",
+)
+
+
+def _valid_item_description(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = value.strip()
+    if not cleaned or cleaned.lower() in _INVALID_ITEM_DESCRIPTIONS:
+        return ""
+    return cleaned
+
+
+def _lookup_produto_for_item(
+    session: Session,
+    cache: dict[tuple[int, int], Any],
+    id_empresa: int,
+    raw_pid: Any,
+):
+    if raw_pid is None or isinstance(raw_pid, bool):
+        return None
+    try:
+        pid_int = int(str(raw_pid).strip())
+    except (TypeError, ValueError):
+        return None
+
+    cache_key = (id_empresa, pid_int)
+    if cache_key in cache:
+        return cache[cache_key]
+
+    prod = (
+        session.query(models.Produto)
+        .filter(
+            models.Produto.id_empresa == id_empresa,
+            models.Produto.id_sequencial == pid_int,
+        )
+        .first()
+    )
+    if not prod:
+        prod = (
+            session.query(models.Produto)
+            .filter(
+                models.Produto.id_empresa == id_empresa,
+                models.Produto.id == pid_int,
+            )
+            .first()
+        )
+    cache[cache_key] = prod
+    return prod
+
+
+def backfill_corrupted_pedido_itens(engine: Engine, dry_run: bool = False) -> int:
+    """
+    Corrige registros em pedidos.itens cuja descrição tenha sido corrompida
+    (ex.: 'Erro ao carregar produto') ou vazia, restaurando a descrição/SKU
+    a partir de produtos e removendo chaves transitórias de UI da programação.
+    Idempotente: só atualiza pedidos que realmente precisem de reparo.
+    """
+    try:
+        inspector = inspect(engine)
+        if not inspector.has_table("pedidos") or not inspector.has_table("produtos"):
+            return 0
+
+        updated_orders = 0
+        prod_cache: dict[tuple[int, int], Any] = {}
+
+        with Session(bind=engine) as session:
+            rows = (
+                session.query(models.Pedido.id, models.Pedido.id_empresa, models.Pedido.itens)
+                .filter(models.Pedido.itens.isnot(None))
+                .yield_per(500)
+            )
+
+            for ped_id, id_empresa, raw_itens in rows:
+                itens_list = raw_itens
+                if isinstance(raw_itens, str):
+                    try:
+                        itens_list = json.loads(raw_itens)
+                    except Exception:
+                        continue
+
+                if not isinstance(itens_list, list) or not itens_list:
+                    continue
+
+                changed = False
+                new_itens = []
+
+                for item in itens_list:
+                    if not isinstance(item, dict):
+                        new_itens.append(item)
+                        continue
+
+                    item_copy = dict(item)
+                    for ui_key in _TRANSIENT_ITEM_UI_KEYS:
+                        if ui_key in item_copy:
+                            item_copy.pop(ui_key, None)
+                            changed = True
+
+                    pid = item_copy.get("id_produto")
+                    if pid in (None, ""):
+                        pid = item_copy.get("produto_id")
+
+                    current_desc = _valid_item_description(item_copy.get("descricao"))
+                    if not current_desc:
+                        prod = _lookup_produto_for_item(session, prod_cache, id_empresa, pid)
+                        restored_desc = (
+                            _valid_item_description(getattr(prod, "descricao", None))
+                            or _valid_item_description(item_copy.get("nome"))
+                            or _valid_item_description(item_copy.get("produto"))
+                            or (f"Produto #{pid}" if pid not in (None, "") else "")
+                        )
+                        if restored_desc:
+                            if item_copy.get("descricao") != restored_desc:
+                                item_copy["descricao"] = restored_desc
+                                changed = True
+                        elif "descricao" in item_copy:
+                            item_copy.pop("descricao", None)
+                            changed = True
+
+                        if prod and not item_copy.get("sku") and getattr(prod, "sku", None):
+                            item_copy["sku"] = prod.sku
+                            changed = True
+
+                    new_itens.append(item_copy)
+
+                if changed:
+                    updated_orders += 1
+                    if not dry_run:
+                        session.query(models.Pedido).filter(
+                            models.Pedido.id == ped_id
+                        ).update(
+                            {models.Pedido.itens: new_itens},
+                            synchronize_session=False,
+                        )
+
+            if not dry_run and updated_orders > 0:
+                session.commit()
+
+        if updated_orders > 0:
+            action_label = "seriam atualizados (dry-run)" if dry_run else "corrigidos"
+            logger.info(
+                f"[BACKFILL PEDIDOS ITENS] {updated_orders} pedido(s) {action_label} com itens restaurados."
+            )
+        return updated_orders
+    except Exception as e:
+        logger.error(f"[BACKFILL PEDIDOS ITENS] Erro durante reparo de itens dos pedidos: {e}")
+        return 0
+
+
 def backfill_meli_fields_from_observacao(engine: Engine):
     """
     Extrai e preenche meli_order_id, meli_pack_id, meli_buyer_nickname, 
@@ -923,6 +1083,12 @@ def sync_database_schema(engine: Engine, base):
             backfill_meli_fields_from_observacao(engine)
         except Exception as bf_err:
             logger.error(f"[SYNC] Backfill Mercado Livre falhou: {bf_err}")
+
+        # 5b. Backfill de itens de pedidos com descrição corrompida ou chaves de UI
+        try:
+            backfill_corrupted_pedido_itens(engine)
+        except Exception as bf_itens_err:
+            logger.error(f"[SYNC] Backfill itens de pedidos falhou: {bf_itens_err}")
 
         # 6. Criação automática de índices declarados nos modelos
         try:

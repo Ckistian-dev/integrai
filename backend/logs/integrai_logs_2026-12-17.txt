@@ -1,0 +1,1160 @@
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:12:39.356] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:12:39.381] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+[2026-12-17 08:12:40.448] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:12:40.448] [INFO] [EMAIL:elastic_email:send_trigger_emails] [STATUS_SKIPPED] - Nenhuma regra de e-mail encontrada para a transição 'Faturamento' -> 'Entregue' | empresa_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:12:40.479] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:12:40.484] [ERROR] [GENERIC:pedidos:shopee_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status com Shopee para pedido #1: Falha despacho | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha despacho'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:12:40.508] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Erro ao sincronizar status Shopee em lote para pedido #1: Shopee crash | empresa_id: 1 | record_id: 1
+  -> Exceção capturada: RuntimeError: Shopee crash
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\api\v1\endpoints\generic.py", line 3430, in batch_update_items
+    res_sp = shopee_svc.update_shopee_order_status(item, is_manual=False) or {}
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<string>", line 3, in update_shopee_order_status
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_generic_shopee_triggers.py", line 333, in _mutate_commit_and_raise
+    raise RuntimeError("Shopee crash")
+RuntimeError: Shopee crash
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+[2026-12-17 08:12:40.526] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status Shopee em lote para pedido #1: Falha em lote | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha em lote'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:12:40.584] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:12:40.602] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+Iniciando importação do pedido Magento 9950 para empresa 1
+Buscando ou criando cliente para o pedido Magento 000009950
+Cliente 00000000000 já existe no ERP para empresa 1
+[2026-12-17 08:12:40.893] [INFO] [MAGENTO:magento_service:import_order] [STATUS_PROCESSING] - Dados brutos de frete e pagamento do pedido Magento 9950 | empresa_id: 1 | entity_id: 9950 | increment_id: 000009950 | shipping_description: Correios - PAC | shipping_method: correios_pac | payment_method: mercadopago_custom | payment_additional_information: ['Pix'] | payment_additional_info: None
+[2026-12-17 08:12:40.893] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Transportadora vinculada no ERP para pedido Magento 9950: 'CORREIOS' | empresa_id: 1 | entity_id: 9950 | carrier_id: 10 | carrier_nome_razao: CORREIOS | carrier_fantasia: CORREIOS | shipping_description: Correios - PAC | shipping_method: correios_pac
+[2026-12-17 08:12:40.893] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Meio de pagamento mapeado para pedido Magento 9950: 17 (PIX) | empresa_id: 1 | entity_id: 9950 | payment_method: mercadopago_custom | mapped_code: 17 | mapped_desc: PIX | caixa_padrao: Banco Itaú
+Salvando pedido Magento 9950 no ERP para empresa 1
+Pedido Magento 9950 importado com sucesso. ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9001
+Criando novo cliente 82969060582 (CLIENTE MERCADO LIVRE) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9002
+Cliente 11338469711 já existe no ERP para empresa 1
+Transportadora vinculada com sucesso no ERP: 'Jadlog Express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9101
+Cliente 11338469711 já existe no ERP para empresa 1
+Buscando ou criando cliente para o pedido ML 9102
+Criando novo cliente 00000000000 (NOVO COMPRADOR) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9103
+Criando novo cliente 00000000000000 (EMPRESA DUMMY) para empresa 1
+Novo cliente criado com ID ERP: 6
+Transportadora vinculada com sucesso no ERP: 'jadlog express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 900001
+Resultado da busca do pedido 900001 na API do Mercado Livre: {"id": 900001, "pack_id": 777001, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 2, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900001
+Criando novo cliente 00000000000 (JOÃO SILVA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 900001 no ERP para empresa 1
+Pedido 900001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 900002
+Resultado da busca do pedido 900002 na API do Mercado Livre: {"id": 900002, "pack_id": 777001, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 0.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900002
+Cliente 00000000000 já existe no ERP para empresa 1
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777001. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 920001
+Resultado da busca do pedido 920001 na API do Mercado Livre: {"id": 920001, "pack_id": 777099, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88099, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920001
+Criando novo cliente 11338469711 (LUCAS LIMA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 920001 no ERP para empresa 1
+Pedido 920001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 920002
+Resultado da busca do pedido 920002 na API do Mercado Livre: {"id": 920002, "pack_id": 777099, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88100, "cost": 15.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920002
+Cliente 11338469711 já existe no ERP para empresa 1
+Frete Calculado: R$ 15.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777099. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 941831219
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2266021841760'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2266033399104'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2266033398528'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 991224496
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2266036141424'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2266036129952'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2266036141472'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 909285779
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2266036006560'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2266036010064'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2266036009008'> | None]
+[2026-12-17 08:12:46.535] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12345
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 922002194
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2266037639056'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2266037577936'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2266037578272'> | None]
+[2026-12-17 08:12:46.572] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12346
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 938986379
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2266038059328'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2266038014880'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2266038070512'> | None]
+[2026-12-17 08:12:46.598] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12347
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 991704699
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2266038541424'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2266038433552'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2266038422128'> | None]
+Iniciando importação do pedido Shopee 261208NOIPI01 para a empresa 1
+Pedido Shopee 261208NOIPI01 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Shopee 261208NOIPI02 para a empresa 1
+Pedido Shopee 261208NOIPI02 importado com sucesso. ID ERP: 1
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+Executing <Task finished name='Task-447' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_404_and_network_error_return_none() done, defined at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py:1408> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.485 seconds
+Executing <Task finished name='Task-452' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_empty_returns_none() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:56> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.469 seconds
+Executing <Task finished name='Task-457' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_success_returns_content() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:30> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.422 seconds
+HTTP Request: POST http://testserver/api/v1/intelipost/pedidos/reconciliar-ativos?limit=25 "HTTP/1.1 200 OK"
+[2026-12-17 08:12:51.452] [WARNING] [INTELIPOST:polling:reconciliar_pedidos_intelipost_em_aberto] [ERR_INTELIPOST_AUTH_FAILED] - Empresa 1 sem configuração Intelipost ativa; pulando reconciliação. | id_empresa: 1 | detail: Integração Intelipost não configurada para esta empresa.
+[2026-12-17 08:12:51.485] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_PROCESSING] - Iniciando agendador de reconciliação Intelipost (delay inicial=0s, intervalo=1800s).
+[2026-12-17 08:12:51.486] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_SUCCESS] - Loop do agendador de reconciliação Intelipost cancelado.
+[2026-12-17 08:12:51.597] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:12:51.597] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:12:51.665] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_PROCESSING] - Autenticando credenciais HTTP Basic no webhook Intelipost. | username: fabio@var.com
+[2026-12-17 08:12:51.665] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_SUCCESS] - Autenticação HTTP Basic bem-sucedida. | user_id: 3 | id_empresa: 1
+[2026-12-17 08:12:51.672] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266071538176'> | subpath: None | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.673] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #302. | pedido_id: 302 | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:12:51.681] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.682] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #101. | pedido_id: 101 | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:12:51.689] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.692] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.696] [INFO] [INTELIPOST:webhook:receber_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Payload duplicado exatamente idêntico detectado; ignorando duplicata. | payload_hash: 93370b4be747 | order_number: VAR3821N | shipment_order_id: 9999 | id_empresa: 1
+[2026-12-17 08:12:51.710] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266072207904'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.710] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.710] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266071770192'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Saiu para entrega | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.723] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Saiu para entrega | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.733] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266072146784'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.733] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.749] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266072683808'> | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.756] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #3821 atualizado pelo webhook Intelipost. | pedido_id: 3821 | order_number: VAR3821N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.766] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266071540336'> | subpath: None | order_number: VAR3821-2 | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.774] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #99 atualizado pelo webhook Intelipost. | pedido_id: 99 | order_number: VAR3821-2 | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.776] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266072246528'> | subpath: None | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.779] [WARNING] [INTELIPOST:webhook:_processar_webhook_intelipost] [ERR_INTELIPOST_WEBHOOK_FAILED] - Pedido não encontrado no banco de dados para o webhook Intelipost. | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | id_empresa: 1
+[2026-12-17 08:12:51.796] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266072852400'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.801] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:12:51.813] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266071357520'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.813] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:12:51.820] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266071689328'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.822] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:12:51.830] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266073001152'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.832] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:12:51.840] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266073185936'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.842] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:12:51.857] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: EM_TRANSITO | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.862] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #102 atualizado pelo webhook Intelipost. | pedido_id: 102 | order_number: VAR3821N | shipment_order_id: None | status_antigo: EM_TRANSITO | status_intelipost: EM_TRANSITO | status_mudou: False | id_empresa: 1
+[2026-12-17 08:12:51.871] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.876] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:12:51.885] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2266073798400'> | subpath: None | order_number: VAR301N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:12:51.887] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #301 atualizado pelo webhook Intelipost. | pedido_id: 301 | order_number: VAR301N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:15:44.498] [ERROR] [NFE:nfe_service:cancelar_nfe] [ERR_NFE_SCHEMA_VALIDATION] - Justificativa deve ter no mínimo 15 caracteres após sanitização (atual: 0). | pedido_id: 1170 | field: Justificativa | tag: xJust
+  -> Exceção capturada: FiscalValidationError: Justificativa deve ter no mínimo 15 caracteres após sanitização (atual: 0).
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 4453, in cancelar_nfe
+    justificativa_clean = sanitize_sefaz_field(justificativa, "xJust")
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 233, in sanitize_sefaz_field
+    return sanitize_sefaz_text(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 195, in sanitize_sefaz_text
+    raise FiscalValidationError(
+app.fiscal.exceptions.FiscalValidationError: Justificativa deve ter no mínimo 15 caracteres após sanitização (atual: 0).
+[2026-12-17 08:15:44.519] [ERROR] [NFE:nfe_service:corrigir_nfe] [ERR_NFE_SCHEMA_VALIDATION] - Texto da Carta de Correção deve ter no mínimo 15 caracteres após sanitização (atual: 0). | pedido_id: 1170 | field: Texto da Carta de Correção | tag: xCorrecao
+  -> Exceção capturada: FiscalValidationError: Texto da Carta de Correção deve ter no mínimo 15 caracteres após sanitização (atual: 0).
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 4600, in corrigir_nfe
+    texto_correcao_clean = sanitize_sefaz_field(texto_correcao, "xCorrecao")
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 233, in sanitize_sefaz_field
+    return sanitize_sefaz_text(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 195, in sanitize_sefaz_text
+    raise FiscalValidationError(
+app.fiscal.exceptions.FiscalValidationError: Texto da Carta de Correção deve ter no mínimo 15 caracteres após sanitização (atual: 0).
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1152 -> 1153
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[2026-12-17 08:15:44.570] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_SCHEMA_VALIDATION] - GTIN/EAN do produto SKU-01 inválido: '12345'. Informe 8, 12, 13 ou 14 dígitos numéricos ou 'SEM GTIN'. | pedido_id: 1170 | field: GTIN/EAN do produto SKU-01 | tag: cEAN
+  -> Exceção capturada: FiscalValidationError: GTIN/EAN do produto SKU-01 inválido: '12345'. Informe 8, 12, 13 ou 14 dígitos numéricos ou 'SEM GTIN'.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 3649, in emitir_nfe
+    gtin_val = normalize_gtin(
+               ^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 271, in normalize_gtin
+    raise FiscalValidationError(
+app.fiscal.exceptions.FiscalValidationError: GTIN/EAN do produto SKU-01 inválido: '12345'. Informe 8, 12, 13 ou 14 dígitos numéricos ou 'SEM GTIN'.
+[2026-12-17 08:15:44.587] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_SCHEMA_VALIDATION] - E-mail do destinatário inválido: 'invalido'. Informe um único endereço de e-mail válido. | pedido_id: 1170 | field: E-mail do destinatário | tag: email
+  -> Exceção capturada: FiscalValidationError: E-mail do destinatário inválido: 'invalido'. Informe um único endereço de e-mail válido.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 2377, in emitir_nfe
+    dest_email_clean = normalize_email_nfe(
+                       ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 291, in normalize_email_nfe
+    raise FiscalValidationError(
+app.fiscal.exceptions.FiscalValidationError: E-mail do destinatário inválido: 'invalido'. Informe um único endereço de e-mail válido.
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1152 -> 1153
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa   Empresa
+Emitente	 🔥  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA: 1152 -> 1153
+Iniciando importação de NFe de Compra. Nota ID: 77
+Fornecedor não encontrado. Criando novo: Fornecedor Teste LTDA FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF - 12345678000195
+Importação da nota ID 77 finalizada com sucesso.
+Iniciando importação de NFe de Compra. Nota ID: 78
+Fornecedor não encontrado. Criando novo:  - 12345678000195
+Importação da nota ID 78 finalizada com sucesso.
+[2026-12-17 08:15:44.773] [ERROR] [NFE:nfe_service:inutilizar_numeracao] [ERR_NFE_SCHEMA_VALIDATION] - Justificativa deve ter no mínimo 15 caracteres após sanitização (atual: 5). | id_empresa: 3 | field: Justificativa | tag: xJust
+  -> Exceção capturada: FiscalValidationError: Justificativa deve ter no mínimo 15 caracteres após sanitização (atual: 5).
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 6651, in inutilizar_numeracao
+    just_limpa = sanitize_sefaz_field(justificativa, "xJust")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 233, in sanitize_sefaz_field
+    return sanitize_sefaz_text(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\fiscal\sanitizer.py", line 195, in sanitize_sefaz_text
+    raise FiscalValidationError(
+app.fiscal.exceptions.FiscalValidationError: Justificativa deve ter no mínimo 15 caracteres após sanitização (atual: 5).
+[2026-12-17 08:15:44.777] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 10-12 | id_empresa: 3 | modelo: 55 | serie: 1 | inicial: 10 | final: 12 | ano: 2026 | homologacao: True
+[2026-12-17 08:15:44.778] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000123 | id_empresa: 3 | serie: 1 | inicial: 10 | final: 12 | cstat: 102
+[2026-12-17 08:15:44.781] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_PROCESSING] - Transmitindo pedido de inutilização para SEFAZ: mod 55, série 1, faixa 20-20 | id_empresa: 3 | modelo: 55 | serie: 1 | inicial: 20 | final: 20 | ano: 2026 | homologacao: True
+[2026-12-17 08:15:44.781] [INFO] [NFE:nfe_service:inutilizar_numeracao] [STATUS_SUCCESS] - Inutilização homologada com sucesso (cStat 102): Prot 141260000000123 | id_empresa: 3 | serie: 1 | inicial: 20 | final: 20 | cstat: 102
+Iniciando manifestação de ciência para nota ID: 999
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: (0, <Element {http://www.portalfiscal.inf.br/nfe}retEnvEvento at 0x20108a5b9c0>)
+[2026-12-17 08:15:44.791] [WARNING] [DFE:nfe_service:manifestar_ciencia] [ERR_DFE_MANIFESTACAO_FAILED] - SEFAZ rejeitou manifestação de ciência: cStat=573 - Rejeicao: Duplicidade de Evento | nota_id: 50 | chave: 41261260276408000112550020000011521999999990 | cstat: 573
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: (0, <Element {http://www.portalfiscal.inf.br/nfe}retEnvEvento at 0x20108a3b8c0>)
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: None
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: unexpected
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: (0, None)
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: (0, b'<broken')
+Iniciando manifestação de ciência para nota ID: 50
+Evento de ciência enviado para Chave 41261260276408000112550020000011521999999990. Resposta SEFAZ: (0, b'<retEnvEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">  <cStat>128</cStat>  <retEvento versao="1.00"><infEvento>    <cStat>135</cStat>    <xMotivo>Evento registrado e vinculado a NF-e</xMotivo>  </infEvento></retEvento></retEnvEvento>')
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:15:45.100] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:15:45.121] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+Iniciando importação do pedido Magento 9950 para empresa 1
+Buscando ou criando cliente para o pedido Magento 000009950
+Cliente 00000000000 já existe no ERP para empresa 1
+[2026-12-17 08:15:45.318] [INFO] [MAGENTO:magento_service:import_order] [STATUS_PROCESSING] - Dados brutos de frete e pagamento do pedido Magento 9950 | empresa_id: 1 | entity_id: 9950 | increment_id: 000009950 | shipping_description: Correios - PAC | shipping_method: correios_pac | payment_method: mercadopago_custom | payment_additional_information: ['Pix'] | payment_additional_info: None
+[2026-12-17 08:15:45.324] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Transportadora vinculada no ERP para pedido Magento 9950: 'CORREIOS' | empresa_id: 1 | entity_id: 9950 | carrier_id: 10 | carrier_nome_razao: CORREIOS | carrier_fantasia: CORREIOS | shipping_description: Correios - PAC | shipping_method: correios_pac
+[2026-12-17 08:15:45.325] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Meio de pagamento mapeado para pedido Magento 9950: 17 (PIX) | empresa_id: 1 | entity_id: 9950 | payment_method: mercadopago_custom | mapped_code: 17 | mapped_desc: PIX | caixa_padrao: Banco Itaú
+Salvando pedido Magento 9950 no ERP para empresa 1
+Pedido Magento 9950 importado com sucesso. ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9001
+Criando novo cliente 82969060582 (CLIENTE MERCADO LIVRE) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9002
+Cliente 11338469711 já existe no ERP para empresa 1
+Transportadora vinculada com sucesso no ERP: 'Jadlog Express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9101
+Cliente 11338469711 já existe no ERP para empresa 1
+Buscando ou criando cliente para o pedido ML 9102
+Criando novo cliente 00000000000 (NOVO COMPRADOR) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9103
+Criando novo cliente 00000000000000 (EMPRESA DUMMY) para empresa 1
+Novo cliente criado com ID ERP: 6
+Transportadora vinculada com sucesso no ERP: 'jadlog express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 900001
+Resultado da busca do pedido 900001 na API do Mercado Livre: {"id": 900001, "pack_id": 777001, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 2, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900001
+Criando novo cliente 00000000000 (JOÃO SILVA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 900001 no ERP para empresa 1
+Pedido 900001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 900002
+Resultado da busca do pedido 900002 na API do Mercado Livre: {"id": 900002, "pack_id": 777001, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 0.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900002
+Cliente 00000000000 já existe no ERP para empresa 1
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777001. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 920001
+Resultado da busca do pedido 920001 na API do Mercado Livre: {"id": 920001, "pack_id": 777099, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88099, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920001
+Criando novo cliente 11338469711 (LUCAS LIMA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 920001 no ERP para empresa 1
+Pedido 920001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 920002
+Resultado da busca do pedido 920002 na API do Mercado Livre: {"id": 920002, "pack_id": 777099, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88100, "cost": 15.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920002
+Cliente 11338469711 já existe no ERP para empresa 1
+Frete Calculado: R$ 15.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777099. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 983258561
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203465383184'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203461428208'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203465374928'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 918557098
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203461481728'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203472602384'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203465375120'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 915951779
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203472892400'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203465369504'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203472903584'> | None]
+[2026-12-17 08:15:51.828] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12345
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 997644512
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203475637168'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203475626272'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203475637936'> | None]
+[2026-12-17 08:15:51.856] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12346
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 972042777
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203476137920'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203476060992'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203476145552'> | None]
+[2026-12-17 08:15:51.879] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12347
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 991292781
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203476525520'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203476448208'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203476536704'> | None]
+Iniciando importação do pedido Shopee 261208NOIPI01 para a empresa 1
+Pedido Shopee 261208NOIPI01 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Shopee 261208NOIPI02 para a empresa 1
+Pedido Shopee 261208NOIPI02 importado com sucesso. ID ERP: 1
+[NFe] Iniciando emissão para Pedido #1200. Usando número sequencial: 1200
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1200 -> 1201
+[NFe] Iniciando emissão para Pedido #1200. Usando número sequencial: 1200
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1200 -> 1201
+[NFe] Iniciando emissão para Pedido #1200. Usando número sequencial: 1200
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1200 -> 1201
+[NFe] Iniciando emissão para Pedido #1200. Usando número sequencial: 1200
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1200 -> 1201
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1152 -> 1153
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[2026-12-17 08:15:52.372] [WARNING] [NFE:nfe_service:emitir_nfe] [ERR_NFE_SEFAZ_REJECTION] - Rejeição 539 no Pedido #1170: número 1152 já usado no Pedido #1160 (chave 41261260276408000112550020000011521670410033). Sequencial avançado para 1153; tentando novamente. | pedido_id: 1170 | numero_nf: 1152 | novo_sequencial: 1153 | chave_conflito: 41261260276408000112550020000011521670410033
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1153
+[NFe] Sucesso SEFAZ. Incrementando sequencial da empresa TALATTO EMPRESA 3 LTDA: 1153 -> 1154
+[NFe] Iniciando emissão para Pedido #1170. Usando número sequencial: 1152
+[2026-12-17 08:15:52.398] [WARNING] [NFE:nfe_service:emitir_nfe] [ERR_NFE_SEFAZ_REJECTION] - Rejeição 539 no Pedido #1170: número 1152 já utilizado na SEFAZ (chave 41261260276408000112550020000011521670410033). Sequencial avançado para 1153. | pedido_id: 1170 | numero_nf: 1152 | novo_sequencial: 1153 | chave_conflito: 41261260276408000112550020000011521670410033
+[NFe] Conflito de Sequencial: O número 1150 já foi usado no Pedido #101. Saltando para o próximo...
+[NFe] Conflito de Sequencial: O número 1151 já foi usado no Pedido #102. Saltando para o próximo...
+[NFe] Conflito de Sequencial: O número 1152 já foi usado no Pedido #103. Saltando para o próximo...
+[NFe] Conflito de Sequencial: O número 1153 já foi usado no Pedido #103. Saltando para o próximo...
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 913039988
+[NFe] Reemissão no Pedido #500: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2203480631984'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2203480587776'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2203480635728'> | None]
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:16:08.619] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:16:08.646] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+[2026-12-17 08:16:09.586] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:16:09.593] [INFO] [EMAIL:elastic_email:send_trigger_emails] [STATUS_SKIPPED] - Nenhuma regra de e-mail encontrada para a transição 'Faturamento' -> 'Entregue' | empresa_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:16:09.629] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:16:09.633] [ERROR] [GENERIC:pedidos:shopee_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status com Shopee para pedido #1: Falha despacho | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha despacho'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:16:09.660] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Erro ao sincronizar status Shopee em lote para pedido #1: Shopee crash | empresa_id: 1 | record_id: 1
+  -> Exceção capturada: RuntimeError: Shopee crash
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\api\v1\endpoints\generic.py", line 3430, in batch_update_items
+    res_sp = shopee_svc.update_shopee_order_status(item, is_manual=False) or {}
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<string>", line 3, in update_shopee_order_status
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_generic_shopee_triggers.py", line 333, in _mutate_commit_and_raise
+    raise RuntimeError("Shopee crash")
+RuntimeError: Shopee crash
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+[2026-12-17 08:16:09.689] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status Shopee em lote para pedido #1: Falha em lote | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha em lote'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:16:09.742] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:16:09.763] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+Iniciando importação do pedido Magento 9950 para empresa 1
+Buscando ou criando cliente para o pedido Magento 000009950
+Cliente 00000000000 já existe no ERP para empresa 1
+[2026-12-17 08:16:09.961] [INFO] [MAGENTO:magento_service:import_order] [STATUS_PROCESSING] - Dados brutos de frete e pagamento do pedido Magento 9950 | empresa_id: 1 | entity_id: 9950 | increment_id: 000009950 | shipping_description: Correios - PAC | shipping_method: correios_pac | payment_method: mercadopago_custom | payment_additional_information: ['Pix'] | payment_additional_info: None
+[2026-12-17 08:16:09.975] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Transportadora vinculada no ERP para pedido Magento 9950: 'CORREIOS' | empresa_id: 1 | entity_id: 9950 | carrier_id: 10 | carrier_nome_razao: CORREIOS | carrier_fantasia: CORREIOS | shipping_description: Correios - PAC | shipping_method: correios_pac
+[2026-12-17 08:16:09.976] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Meio de pagamento mapeado para pedido Magento 9950: 17 (PIX) | empresa_id: 1 | entity_id: 9950 | payment_method: mercadopago_custom | mapped_code: 17 | mapped_desc: PIX | caixa_padrao: Banco Itaú
+Salvando pedido Magento 9950 no ERP para empresa 1
+Pedido Magento 9950 importado com sucesso. ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9001
+Criando novo cliente 82969060582 (CLIENTE MERCADO LIVRE) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9002
+Cliente 11338469711 já existe no ERP para empresa 1
+Transportadora vinculada com sucesso no ERP: 'Jadlog Express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9101
+Cliente 11338469711 já existe no ERP para empresa 1
+Buscando ou criando cliente para o pedido ML 9102
+Criando novo cliente 00000000000 (NOVO COMPRADOR) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9103
+Criando novo cliente 00000000000000 (EMPRESA DUMMY) para empresa 1
+Novo cliente criado com ID ERP: 6
+Transportadora vinculada com sucesso no ERP: 'jadlog express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 900001
+Resultado da busca do pedido 900001 na API do Mercado Livre: {"id": 900001, "pack_id": 777001, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 2, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900001
+Criando novo cliente 00000000000 (JOÃO SILVA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 900001 no ERP para empresa 1
+Pedido 900001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 900002
+Resultado da busca do pedido 900002 na API do Mercado Livre: {"id": 900002, "pack_id": 777001, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 0.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900002
+Cliente 00000000000 já existe no ERP para empresa 1
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777001. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 920001
+Resultado da busca do pedido 920001 na API do Mercado Livre: {"id": 920001, "pack_id": 777099, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88099, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920001
+Criando novo cliente 11338469711 (LUCAS LIMA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 920001 no ERP para empresa 1
+Pedido 920001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 920002
+Resultado da busca do pedido 920002 na API do Mercado Livre: {"id": 920002, "pack_id": 777099, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88100, "cost": 15.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920002
+Cliente 11338469711 já existe no ERP para empresa 1
+Frete Calculado: R$ 15.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777099. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 926846761
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2720713007152'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2720712929888'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2720713014784'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 982717667
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2720709868528'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2720709865168'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2720709865360'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 968416675
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2720713621088'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2720713609280'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2720713648672'> | None]
+[2026-12-17 08:16:14.535] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12345
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 907766587
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2720714865888'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2720714907312'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2720714899584'> | None]
+[2026-12-17 08:16:14.569] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12346
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 942567612
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2720715081584'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2720709858496'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2720709862528'> | None]
+[2026-12-17 08:16:14.606] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12347
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 967220545
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2720715842208'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2720715697920'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2720715835680'> | None]
+Iniciando importação do pedido Shopee 261208NOIPI01 para a empresa 1
+Pedido Shopee 261208NOIPI01 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Shopee 261208NOIPI02 para a empresa 1
+Pedido Shopee 261208NOIPI02 importado com sucesso. ID ERP: 1
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+Executing <Task finished name='Task-447' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_404_and_network_error_return_none() done, defined at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py:1408> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.468 seconds
+Executing <Task finished name='Task-452' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_empty_returns_none() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:56> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.468 seconds
+Executing <Task finished name='Task-457' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_success_returns_content() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:30> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.453 seconds
+HTTP Request: POST http://testserver/api/v1/intelipost/pedidos/reconciliar-ativos?limit=25 "HTTP/1.1 200 OK"
+[2026-12-17 08:16:19.230] [WARNING] [INTELIPOST:polling:reconciliar_pedidos_intelipost_em_aberto] [ERR_INTELIPOST_AUTH_FAILED] - Empresa 1 sem configuração Intelipost ativa; pulando reconciliação. | id_empresa: 1 | detail: Integração Intelipost não configurada para esta empresa.
+[2026-12-17 08:16:19.259] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_PROCESSING] - Iniciando agendador de reconciliação Intelipost (delay inicial=0s, intervalo=1800s).
+[2026-12-17 08:16:19.260] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_SUCCESS] - Loop do agendador de reconciliação Intelipost cancelado.
+[2026-12-17 08:16:19.351] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:16:19.367] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:16:19.418] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_PROCESSING] - Autenticando credenciais HTTP Basic no webhook Intelipost. | username: fabio@var.com
+[2026-12-17 08:16:19.418] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_SUCCESS] - Autenticação HTTP Basic bem-sucedida. | user_id: 3 | id_empresa: 1
+[2026-12-17 08:16:19.425] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720750908192'> | subpath: None | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.426] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #302. | pedido_id: 302 | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:16:19.434] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.437] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #101. | pedido_id: 101 | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:16:19.447] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.451] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.453] [INFO] [INTELIPOST:webhook:receber_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Payload duplicado exatamente idêntico detectado; ignorando duplicata. | payload_hash: 93370b4be747 | order_number: VAR3821N | shipment_order_id: 9999 | id_empresa: 1
+[2026-12-17 08:16:19.462] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720751483168'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.465] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.470] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720750538816'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Saiu para entrega | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.472] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Saiu para entrega | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.477] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720750456368'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.478] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.485] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720750821328'> | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.494] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #3821 atualizado pelo webhook Intelipost. | pedido_id: 3821 | order_number: VAR3821N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.502] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720751569088'> | subpath: None | order_number: VAR3821-2 | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.511] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #99 atualizado pelo webhook Intelipost. | pedido_id: 99 | order_number: VAR3821-2 | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.514] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720750453920'> | subpath: None | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.516] [WARNING] [INTELIPOST:webhook:_processar_webhook_intelipost] [ERR_INTELIPOST_WEBHOOK_FAILED] - Pedido não encontrado no banco de dados para o webhook Intelipost. | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | id_empresa: 1
+[2026-12-17 08:16:19.525] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720751607712'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.527] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:16:19.536] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720751805808'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.538] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:16:19.545] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720751971136'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.547] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:16:19.554] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720750853280'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.556] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:16:19.561] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720752135408'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.561] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:16:19.572] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: EM_TRANSITO | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.575] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #102 atualizado pelo webhook Intelipost. | pedido_id: 102 | order_number: VAR3821N | shipment_order_id: None | status_antigo: EM_TRANSITO | status_intelipost: EM_TRANSITO | status_mudou: False | id_empresa: 1
+[2026-12-17 08:16:19.586] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.589] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:16:19.600] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2720664243856'> | subpath: None | order_number: VAR301N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:16:19.602] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #301 atualizado pelo webhook Intelipost. | pedido_id: 301 | order_number: VAR301N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:20:00.471] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:20:00.499] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:20:28.009] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:20:28.038] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+[2026-12-17 08:20:29.522] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:20:29.528] [INFO] [EMAIL:elastic_email:send_trigger_emails] [STATUS_SKIPPED] - Nenhuma regra de e-mail encontrada para a transição 'Faturamento' -> 'Entregue' | empresa_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:20:29.564] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:20:29.569] [ERROR] [GENERIC:pedidos:shopee_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status com Shopee para pedido #1: Falha despacho | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha despacho'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:20:29.609] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Erro ao sincronizar status Shopee em lote para pedido #1: Shopee crash | empresa_id: 1 | record_id: 1
+  -> Exceção capturada: RuntimeError: Shopee crash
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\api\v1\endpoints\generic.py", line 3425, in batch_update_items
+    res_sp = shopee_svc.update_shopee_order_status(item, is_manual=False) or {}
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<string>", line 3, in update_shopee_order_status
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_generic_shopee_triggers.py", line 333, in _mutate_commit_and_raise
+    raise RuntimeError("Shopee crash")
+RuntimeError: Shopee crash
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+[2026-12-17 08:20:29.646] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status Shopee em lote para pedido #1: Falha em lote | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha em lote'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:20:29.702] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:20:29.730] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+Iniciando importação do pedido Magento 9950 para empresa 1
+Buscando ou criando cliente para o pedido Magento 000009950
+Cliente 00000000000 já existe no ERP para empresa 1
+[2026-12-17 08:20:30.223] [INFO] [MAGENTO:magento_service:import_order] [STATUS_PROCESSING] - Dados brutos de frete e pagamento do pedido Magento 9950 | empresa_id: 1 | entity_id: 9950 | increment_id: 000009950 | shipping_description: Correios - PAC | shipping_method: correios_pac | payment_method: mercadopago_custom | payment_additional_information: ['Pix'] | payment_additional_info: None
+[2026-12-17 08:20:30.230] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Transportadora vinculada no ERP para pedido Magento 9950: 'CORREIOS' | empresa_id: 1 | entity_id: 9950 | carrier_id: 10 | carrier_nome_razao: CORREIOS | carrier_fantasia: CORREIOS | shipping_description: Correios - PAC | shipping_method: correios_pac
+[2026-12-17 08:20:30.231] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Meio de pagamento mapeado para pedido Magento 9950: 17 (PIX) | empresa_id: 1 | entity_id: 9950 | payment_method: mercadopago_custom | mapped_code: 17 | mapped_desc: PIX | caixa_padrao: Banco Itaú
+Salvando pedido Magento 9950 no ERP para empresa 1
+Pedido Magento 9950 importado com sucesso. ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9001
+Criando novo cliente 82969060582 (CLIENTE MERCADO LIVRE) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9002
+Cliente 11338469711 já existe no ERP para empresa 1
+Transportadora vinculada com sucesso no ERP: 'Jadlog Express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9101
+Cliente 11338469711 já existe no ERP para empresa 1
+Buscando ou criando cliente para o pedido ML 9102
+Criando novo cliente 00000000000 (NOVO COMPRADOR) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9103
+Criando novo cliente 00000000000000 (EMPRESA DUMMY) para empresa 1
+Novo cliente criado com ID ERP: 6
+Transportadora vinculada com sucesso no ERP: 'jadlog express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 900001
+Resultado da busca do pedido 900001 na API do Mercado Livre: {"id": 900001, "pack_id": 777001, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 2, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900001
+Criando novo cliente 00000000000 (JOÃO SILVA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 900001 no ERP para empresa 1
+Pedido 900001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 900002
+Resultado da busca do pedido 900002 na API do Mercado Livre: {"id": 900002, "pack_id": 777001, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 0.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900002
+Cliente 00000000000 já existe no ERP para empresa 1
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777001. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 920001
+Resultado da busca do pedido 920001 na API do Mercado Livre: {"id": 920001, "pack_id": 777099, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88099, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920001
+Criando novo cliente 11338469711 (LUCAS LIMA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 920001 no ERP para empresa 1
+Pedido 920001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 920002
+Resultado da busca do pedido 920002 na API do Mercado Livre: {"id": 920002, "pack_id": 777099, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88100, "cost": 15.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920002
+Cliente 11338469711 já existe no ERP para empresa 1
+Frete Calculado: R$ 15.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777099. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 977364231
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='1647118782432'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='1647118790256'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='1647118789632'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 933896237
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='1647119517072'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='1647119423952'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='1647119528256'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 901029932
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='1647119349904'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='1647119343520'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='1647119342704'> | None]
+[2026-12-17 08:20:34.760] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12345
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 938993320
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='1647119423328'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='1644973453872'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='1644973555296'> | None]
+[2026-12-17 08:20:34.810] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12346
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 928103051
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='1644973919024'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='1644973858672'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='1644973930208'> | None]
+[2026-12-17 08:20:34.843] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12347
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 962200167
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='1644974321456'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='1644974309600'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='1644974282112'> | None]
+Iniciando importação do pedido Shopee 261208NOIPI01 para a empresa 1
+Pedido Shopee 261208NOIPI01 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Shopee 261208NOIPI02 para a empresa 1
+Pedido Shopee 261208NOIPI02 importado com sucesso. ID ERP: 1
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+Executing <Task finished name='Task-447' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_404_and_network_error_return_none() done, defined at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py:1408> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.485 seconds
+Executing <Task finished name='Task-452' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_empty_returns_none() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:56> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.375 seconds
+Executing <Task finished name='Task-457' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_success_returns_content() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:30> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.359 seconds
+HTTP Request: POST http://testserver/api/v1/intelipost/pedidos/reconciliar-ativos?limit=25 "HTTP/1.1 200 OK"
+[2026-12-17 08:20:40.179] [WARNING] [INTELIPOST:polling:reconciliar_pedidos_intelipost_em_aberto] [ERR_INTELIPOST_AUTH_FAILED] - Empresa 1 sem configuração Intelipost ativa; pulando reconciliação. | id_empresa: 1 | detail: Integração Intelipost não configurada para esta empresa.
+[2026-12-17 08:20:40.203] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_PROCESSING] - Iniciando agendador de reconciliação Intelipost (delay inicial=0s, intervalo=1800s).
+[2026-12-17 08:20:40.204] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_SUCCESS] - Loop do agendador de reconciliação Intelipost cancelado.
+[2026-12-17 08:20:40.306] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:20:40.306] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:20:40.351] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_PROCESSING] - Autenticando credenciais HTTP Basic no webhook Intelipost. | username: fabio@var.com
+[2026-12-17 08:20:40.352] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_SUCCESS] - Autenticação HTTP Basic bem-sucedida. | user_id: 3 | id_empresa: 1
+[2026-12-17 08:20:40.361] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011156384'> | subpath: None | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.364] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #302. | pedido_id: 302 | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:20:40.372] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.373] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #101. | pedido_id: 101 | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:20:40.390] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.396] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.397] [INFO] [INTELIPOST:webhook:receber_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Payload duplicado exatamente idêntico detectado; ignorando duplicata. | payload_hash: 93370b4be747 | order_number: VAR3821N | shipment_order_id: 9999 | id_empresa: 1
+[2026-12-17 08:20:40.404] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011215296'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.405] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.409] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645010599904'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Saiu para entrega | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.413] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Saiu para entrega | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.418] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011103680'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.420] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.431] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011670544'> | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.439] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #3821 atualizado pelo webhook Intelipost. | pedido_id: 3821 | order_number: VAR3821N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.446] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645010570560'> | subpath: None | order_number: VAR3821-2 | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.453] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #99 atualizado pelo webhook Intelipost. | pedido_id: 99 | order_number: VAR3821-2 | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.455] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011006768'> | subpath: None | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.457] [WARNING] [INTELIPOST:webhook:_processar_webhook_intelipost] [ERR_INTELIPOST_WEBHOOK_FAILED] - Pedido não encontrado no banco de dados para o webhook Intelipost. | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | id_empresa: 1
+[2026-12-17 08:20:40.466] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011792912'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.470] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:20:40.477] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011682704'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.480] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:20:40.488] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645010574928'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.489] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:20:40.498] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645011941664'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.500] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:20:40.505] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645012122080'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.507] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:20:40.522] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: EM_TRANSITO | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.524] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #102 atualizado pelo webhook Intelipost. | pedido_id: 102 | order_number: VAR3821N | shipment_order_id: None | status_antigo: EM_TRANSITO | status_intelipost: EM_TRANSITO | status_mudou: False | id_empresa: 1
+[2026-12-17 08:20:40.532] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.535] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:20:40.546] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='1645012755440'> | subpath: None | order_number: VAR301N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:20:40.550] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #301 atualizado pelo webhook Intelipost. | pedido_id: 301 | order_number: VAR301N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:22:06.618] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:22:06.660] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/cancelar/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/corrigir/10 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:22:26.457] [INFO] [GENERIC:crud_generic:create] [STATUS_SUCCESS] - Registro criado com sucesso no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: POST http://testserver/api/v1/generic/cadastros "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:22:26.498] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'cadastros' | empresa_id: 1 | record_id: 2
+HTTP Request: PUT http://testserver/api/v1/generic/cadastros/2 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/_test-fiscal-validation-error "HTTP/1.1 400 Bad Request"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 422 Unprocessable Entity"
+HTTP Request: POST http://testserver/api/v1/nfe/inutilizar "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/cadastros "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/metadata/usuarios "HTTP/1.1 200 OK"
+[2026-12-17 08:22:27.514] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:22:27.519] [INFO] [EMAIL:elastic_email:send_trigger_emails] [STATUS_SKIPPED] - Nenhuma regra de e-mail encontrada para a transição 'Faturamento' -> 'Entregue' | empresa_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:22:27.557] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+[2026-12-17 08:22:27.561] [ERROR] [GENERIC:pedidos:shopee_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status com Shopee para pedido #1: Falha despacho | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha despacho'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:22:27.595] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Erro ao sincronizar status Shopee em lote para pedido #1: Shopee crash | empresa_id: 1 | record_id: 1
+  -> Exceção capturada: RuntimeError: Shopee crash
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\api\v1\endpoints\generic.py", line 3425, in batch_update_items
+    res_sp = shopee_svc.update_shopee_order_status(item, is_manual=False) or {}
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<string>", line 3, in update_shopee_order_status
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_generic_shopee_triggers.py", line 333, in _mutate_commit_and_raise
+    raise RuntimeError("Shopee crash")
+RuntimeError: Shopee crash
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+[2026-12-17 08:22:27.617] [ERROR] [GENERIC:pedidos:shopee_batch_status_sync] [ERR_SHOPEE_ORDER_SYNC_FAILED] - Falha ao sincronizar status Shopee em lote para pedido #1: Falha em lote | empresa_id: 1 | record_id: 1 | shopee_sync_result: {'success': False, 'status': 'warning', 'message': 'Falha em lote'}
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/batch-update "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 400 Bad Request"
+[2026-12-17 08:22:27.663] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+[2026-12-17 08:22:27.685] [INFO] [GENERIC:crud_generic:update] [STATUS_SUCCESS] - Registro atualizado no modelo 'pedidos' | empresa_id: 1 | record_id: 1
+HTTP Request: PUT http://testserver/api/v1/generic/pedidos/1 "HTTP/1.1 200 OK"
+Iniciando importação do pedido Magento 9950 para empresa 1
+Buscando ou criando cliente para o pedido Magento 000009950
+Cliente 00000000000 já existe no ERP para empresa 1
+[2026-12-17 08:22:27.945] [INFO] [MAGENTO:magento_service:import_order] [STATUS_PROCESSING] - Dados brutos de frete e pagamento do pedido Magento 9950 | empresa_id: 1 | entity_id: 9950 | increment_id: 000009950 | shipping_description: Correios - PAC | shipping_method: correios_pac | payment_method: mercadopago_custom | payment_additional_information: ['Pix'] | payment_additional_info: None
+[2026-12-17 08:22:27.949] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Transportadora vinculada no ERP para pedido Magento 9950: 'CORREIOS' | empresa_id: 1 | entity_id: 9950 | carrier_id: 10 | carrier_nome_razao: CORREIOS | carrier_fantasia: CORREIOS | shipping_description: Correios - PAC | shipping_method: correios_pac
+[2026-12-17 08:22:27.949] [INFO] [MAGENTO:magento_service:import_order] [STATUS_SUCCESS] - Meio de pagamento mapeado para pedido Magento 9950: 17 (PIX) | empresa_id: 1 | entity_id: 9950 | payment_method: mercadopago_custom | mapped_code: 17 | mapped_desc: PIX | caixa_padrao: Banco Itaú
+Salvando pedido Magento 9950 no ERP para empresa 1
+Pedido Magento 9950 importado com sucesso. ID ERP: 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9001
+Criando novo cliente 82969060582 (CLIENTE MERCADO LIVRE) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9002
+Cliente 11338469711 já existe no ERP para empresa 1
+Transportadora vinculada com sucesso no ERP: 'Jadlog Express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Buscando ou criando cliente para o pedido ML 9101
+Cliente 11338469711 já existe no ERP para empresa 1
+Buscando ou criando cliente para o pedido ML 9102
+Criando novo cliente 00000000000 (NOVO COMPRADOR) para empresa 1
+Novo cliente criado com ID ERP: 5
+Buscando ou criando cliente para o pedido ML 9103
+Criando novo cliente 00000000000000 (EMPRESA DUMMY) para empresa 1
+Novo cliente criado com ID ERP: 6
+Transportadora vinculada com sucesso no ERP: 'jadlog express' para o envio do ML 'Jadlog Express'
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 900001
+Resultado da busca do pedido 900001 na API do Mercado Livre: {"id": 900001, "pack_id": 777001, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 2, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900001
+Criando novo cliente 00000000000 (JOÃO SILVA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 200.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 900001 no ERP para empresa 1
+Pedido 900001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 900002
+Resultado da busca do pedido 900002 na API do Mercado Livre: {"id": 900002, "pack_id": 777001, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 500, "nickname": "COMPRADOR_ML", "first_name": "Jo\u00e3o", "last_name": "Silva"}, "shipping": {"id": 88001, "cost": 0.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}], "order_items": [{"item": {"id": "MLB1", "title": "Produto ML Com IPI Cadastrado", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 900002
+Cliente 00000000000 já existe no ERP para empresa 1
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 100.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777001. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+Empresa 1 possui configuração, mas ainda não está autenticada (tabela meli_credentials vazia).
+Iniciando importação detalhada do pedido ML 920001
+Resultado da busca do pedido 920001 na API do Mercado Livre: {"id": 920001, "pack_id": 777099, "date_created": "2026-12-08T10:00:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88099, "cost": 25.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920001
+Criando novo cliente 11338469711 (LUCAS LIMA) para empresa 1
+Novo cliente criado com ID ERP: 3
+Frete Calculado: R$ 25.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 125.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Salvando pedido 920001 no ERP para empresa 1
+Pedido 920001 importado com frete completo. ID ERP: 1
+Iniciando importação detalhada do pedido ML 920002
+Resultado da busca do pedido 920002 na API do Mercado Livre: {"id": 920002, "pack_id": 777099, "date_created": "2026-12-08T10:01:00.000-03:00", "buyer": {"id": 505, "nickname": "PACK_BUYER", "first_name": "Lucas", "last_name": "Lima"}, "shipping": {"id": 88100, "cost": 15.0}, "payments": [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}], "order_items": [{"item": {"id": "MLB1", "title": "Prod", "seller_sku": "SKU-IPI-15"}, "quantity": 1, "unit_price": 100.0}]}
+Buscando ou criando cliente para o pedido ML 920002
+Cliente 11338469711 já existe no ERP para empresa 1
+Frete Calculado: R$ 15.0 (Modalidade: 0)
+Transportadora vinculada com sucesso no ERP: 'CORREIOS' para o envio do ML 'Correios'
+DEBUG PAYMENTS JSON: [{"status": "approved", "payment_type_id": "bank_transfer", "payment_method_id": "pix", "transaction_amount": 115.0}]
+DEBUG PAGAMENTO ML - Type: bank_transfer | Method: pix
+Pagamento detectado no ERP: PIX
+Encontrado pedido existente 1 com o mesmo pack_id 777099. Unificando itens...
+Pedido unificado com sucesso no ID ERP 1
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 976113314
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2085594403456'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2085594404944'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2085594321008'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 949364171
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2085597294048'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2085597200208'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2085597297744'> | None]
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 951513804
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2085597042624'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2085597043344'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2085597047616'> | None]
+[2026-12-17 08:22:32.257] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12345
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 903210119
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2085598775440'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2085598714464'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2085598786624'> | None]
+[2026-12-17 08:22:32.305] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12346
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 911264021
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2085601179840'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2085601167888'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2085601207136'> | None]
+[2026-12-17 08:22:32.339] [ERROR] [NFE:nfe_service:emitir_nfe] [ERR_NFE_TRANSMISSAO_SHOPEE_FAILED] - Erro ao sincronizar status Shopee após faturamento do pedido #501: 400: Configuração Shopee não encontrada para esta empresa. | pedido_id: 501 | id_empresa: 1 | shopee_order_sn: SP12347
+  -> Exceção capturada: HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\nfe_service.py", line 5302, in _sincronizar_status_shopee_pos_faturamento
+    res_sync = ShopeeService(self.db, self.id_empresa).update_shopee_order_status(pedido, is_manual=False) or {}
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\app\core\service\shopee_service.py", line 64, in __init__
+    raise HTTPException(status_code=400, detail="Configuração Shopee não encontrada para esta empresa.")
+fastapi.exceptions.HTTPException: 400: Configuração Shopee não encontrada para esta empresa.
+[NFe] Ambiente de desenvolvimento detectado. Usando número aleatório: 912315180
+[NFe] Reemissão no Pedido #501: [NF-e anterior: nº <MagicMock name='mock.filter().first().numero_nf' id='2085601599008'> | chave <MagicMock name='mock.filter().first().chave_acesso' id='2085601140592'> | protocolo <MagicMock name='mock.filter().first().protocolo_autorizacao' id='2085601606688'> | None]
+Iniciando importação do pedido Shopee 261208NOIPI01 para a empresa 1
+Pedido Shopee 261208NOIPI01 importado com sucesso. ID ERP: 1
+Iniciando importação do pedido Shopee 261208NOIPI02 para a empresa 1
+Pedido Shopee 261208NOIPI02 importado com sucesso. ID ERP: 1
+HTTP Request: GET http://testserver/api/v1/importacoes "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/1 "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/v1/importacoes/auxiliares/planos-contas "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/v1/importacoes/1/recalcular "HTTP/1.1 200 OK"
+Executing <Task finished name='Task-447' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_404_and_network_error_return_none() done, defined at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\unittest\mock.py:1408> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.391 seconds
+Executing <Task finished name='Task-452' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_empty_returns_none() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:56> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.391 seconds
+Executing <Task finished name='Task-457' coro=<TestIntelipostServicePolling.test_consultar_pedido_envio_success_returns_content() done, defined at C:\Users\Administrator\Desktop\Trabalho\ERP Talatto\backend\tests\test_intelipost_reconciliation.py:30> result=None created at C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\Lib\asyncio\runners.py:100> took 0.438 seconds
+HTTP Request: POST http://testserver/api/v1/intelipost/pedidos/reconciliar-ativos?limit=25 "HTTP/1.1 200 OK"
+[2026-12-17 08:22:36.854] [WARNING] [INTELIPOST:polling:reconciliar_pedidos_intelipost_em_aberto] [ERR_INTELIPOST_AUTH_FAILED] - Empresa 1 sem configuração Intelipost ativa; pulando reconciliação. | id_empresa: 1 | detail: Integração Intelipost não configurada para esta empresa.
+[2026-12-17 08:22:36.882] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_PROCESSING] - Iniciando agendador de reconciliação Intelipost (delay inicial=0s, intervalo=1800s).
+[2026-12-17 08:22:36.882] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_SUCCESS] - Loop do agendador de reconciliação Intelipost cancelado.
+[2026-12-17 08:22:36.981] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:22:36.981] [INFO] [INTELIPOST:bg_sync:_sync_meli_order_background] [STATUS_IGNORED_DUPLICATE] - Pedido #999 já sincronizado com ML com este estado. | pedido_id: 999 | id_empresa: 1 | status_intelipost: DELIVERED
+[2026-12-17 08:22:37.040] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_PROCESSING] - Autenticando credenciais HTTP Basic no webhook Intelipost. | username: fabio@var.com
+[2026-12-17 08:22:37.040] [INFO] [INTELIPOST:webhook_auth:verify_intelipost_basic_auth] [STATUS_SUCCESS] - Autenticação HTTP Basic bem-sucedida. | user_id: 3 | id_empresa: 1
+[2026-12-17 08:22:37.046] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085633620544'> | subpath: None | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.047] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #302. | pedido_id: 302 | order_number: VAR302N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:22:37.055] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.058] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Ocorrência exatamente idêntica já presente no histórico do pedido #101. | pedido_id: 101 | order_number: VAR3821N | shipment_order_id: None | status_intelipost: Entregue | id_empresa: 1
+[2026-12-17 08:22:37.071] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.074] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.076] [INFO] [INTELIPOST:webhook:receber_webhook_intelipost] [STATUS_IGNORED_DUPLICATE] - Payload duplicado exatamente idêntico detectado; ignorando duplicata. | payload_hash: 93370b4be747 | order_number: VAR3821N | shipment_order_id: 9999 | id_empresa: 1
+[2026-12-17 08:22:37.085] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085633756624'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.087] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.091] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085634325968'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: Saiu para entrega | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.093] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: Saiu para entrega | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.093] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085636598640'> | subpath: None | order_number: VAR200N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.103] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #200 atualizado pelo webhook Intelipost. | pedido_id: 200 | order_number: VAR200N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.110] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085631104000'> | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.118] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #3821 atualizado pelo webhook Intelipost. | pedido_id: 3821 | order_number: VAR3821N | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.122] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085636668976'> | subpath: None | order_number: VAR3821-2 | shipment_order_id: None | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.129] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #99 atualizado pelo webhook Intelipost. | pedido_id: 99 | order_number: VAR3821-2 | shipment_order_id: None | status_antigo: Em trânsito | status_intelipost: DELIVERED | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.131] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085636865632'> | subpath: None | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.135] [WARNING] [INTELIPOST:webhook:_processar_webhook_intelipost] [ERR_INTELIPOST_WEBHOOK_FAILED] - Pedido não encontrado no banco de dados para o webhook Intelipost. | order_number: 2000018714798792 | shipment_order_id: 555 | status_intelipost: DELIVERED | id_empresa: 1
+[2026-12-17 08:22:37.142] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085636899328'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.143] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:22:37.149] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085636687824'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.149] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:22:37.158] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085630999104'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.158] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:22:37.164] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085636604224'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.164] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:22:37.171] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085637135760'> | subpath: None | order_number: VAR303N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.171] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #303 atualizado pelo webhook Intelipost. | pedido_id: 303 | order_number: VAR303N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1
+[2026-12-17 08:22:37.185] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: None | status_intelipost: EM_TRANSITO | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.190] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #102 atualizado pelo webhook Intelipost. | pedido_id: 102 | order_number: VAR3821N | shipment_order_id: None | status_antigo: EM_TRANSITO | status_intelipost: EM_TRANSITO | status_mudou: False | id_empresa: 1
+[2026-12-17 08:22:37.203] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: http://testserver/api/v1/intelipost/webhook | subpath: None | order_number: VAR3821N | shipment_order_id: 9999 | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.206] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #100 atualizado pelo webhook Intelipost. | pedido_id: 100 | order_number: VAR3821N | shipment_order_id: 9999 | status_antigo: EM_TRANSITO | status_intelipost: Entregue | status_mudou: True | id_empresa: 1
+[2026-12-17 08:22:37.218] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_PROCESSING] - Webhook Intelipost recebido. | url: <MagicMock name='mock.url' id='2085637701456'> | subpath: None | order_number: VAR301N | shipment_order_id: None | status_intelipost: Entregue | invoice_key: None | id_empresa: 1
+[2026-12-17 08:22:37.226] [INFO] [INTELIPOST:webhook:_processar_webhook_intelipost] [STATUS_SUCCESS] - Pedido #301 atualizado pelo webhook Intelipost. | pedido_id: 301 | order_number: VAR301N | shipment_order_id: None | status_antigo: Entregue | status_intelipost: Entregue | status_mudou: False | id_empresa: 1

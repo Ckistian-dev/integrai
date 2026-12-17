@@ -1661,3 +1661,5 @@ HTTP Request: POST http://testserver/api/v1/intelipost/pedidos/reconciliar-ativo
 [2026-12-15 11:09:28.041] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_PROCESSING] - Iniciando agendador de reconciliação Intelipost (delay inicial=0s, intervalo=1800s).
 [2026-12-15 11:09:28.042] [INFO] [INTELIPOST:polling:intelipost_sync_scheduler_loop] [STATUS_SUCCESS] - Loop do agendador de reconciliação Intelipost cancelado.
 HTTP Request: GET http://testserver/test-unhandled-exception-endpoint "HTTP/1.1 500 Internal Server Error"
+HTTP Request: GET http://testserver/ "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/ "HTTP/1.1 200 OK"
