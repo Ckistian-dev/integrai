@@ -266,25 +266,87 @@ const DynamicCard = ({ config, globalFilters, onFilterChange, isEditing, onUpdat
         }
 
         if (config.tipo === 'metrica') {
-          const totalVal = allData.reduce((acc, curr) => acc + (curr.value || 0), 0);
-          setData({ value: totalVal });
+          if (config.operacao === 'avg') {
+            const hasWeightedParts = allData.some(
+              curr => curr && typeof curr._sum === 'number' && typeof curr._count === 'number'
+            );
+            if (hasWeightedParts) {
+              const totalSum = allData.reduce((acc, curr) => acc + (Number(curr?._sum) || 0), 0);
+              const totalCount = allData.reduce((acc, curr) => acc + (Number(curr?._count) || 0), 0);
+              setData({ value: totalCount > 0 ? totalSum / totalCount : 0 });
+            } else {
+              const nonEmpty = allData.filter(curr => curr && typeof curr.value === 'number');
+              const totalVal = nonEmpty.reduce((acc, curr) => acc + curr.value, 0);
+              setData({ value: nonEmpty.length > 0 ? totalVal / nonEmpty.length : 0 });
+            }
+          } else {
+            const totalVal = allData.reduce((acc, curr) => acc + (curr.value || 0), 0);
+            setData({ value: totalVal });
+          }
         } else if (config.tipo === 'tabela') {
           setData(allData);
         } else {
+          const avgKeys = new Set();
+          if (Array.isArray(config.series) && config.series.length > 0) {
+            config.series.forEach(s => {
+              if (!s.is_meta && s.operacao === 'avg' && s.id) {
+                avgKeys.add(s.id);
+              }
+            });
+          } else if (config.operacao === 'avg') {
+            avgKeys.add('value');
+            avgKeys.add('value2');
+            avgKeys.add('value0');
+            avgKeys.add('value1');
+          }
+
           const aggregated = {};
+          const fallbackCounts = {};
           allData.forEach(item => {
             if (!item || typeof item !== 'object') return;
             const nameKey = item.name || 'Sem Categoria';
-            if (!aggregated[nameKey]) aggregated[nameKey] = { ...item, name: nameKey };
-            else {
+            if (!aggregated[nameKey]) {
+              aggregated[nameKey] = { ...item, name: nameKey };
+              fallbackCounts[nameKey] = {};
+              avgKeys.forEach(k => {
+                if (typeof item[k] === 'number' && typeof item[`${k}__sum`] !== 'number') {
+                  fallbackCounts[nameKey][k] = 1;
+                }
+              });
+            } else {
               Object.keys(item).forEach(k => {
                 if (k !== 'name' && typeof item[k] === 'number') {
-                  aggregated[nameKey][k] = (aggregated[nameKey][k] || 0) + item[k];
+                  if (avgKeys.has(k)) {
+                    // Média ponderada é recalculada abaixo a partir de __sum / __count
+                    if (typeof item[`${k}__sum`] !== 'number') {
+                      aggregated[nameKey][k] = (aggregated[nameKey][k] || 0) + item[k];
+                      fallbackCounts[nameKey][k] = (fallbackCounts[nameKey][k] || 0) + 1;
+                    }
+                  } else {
+                    aggregated[nameKey][k] = (aggregated[nameKey][k] || 0) + item[k];
+                  }
                 }
               });
             }
           });
-          setData(Object.values(aggregated));
+
+          const finalData = Object.entries(aggregated).map(([nameKey, entry]) => {
+            const normalized = { ...entry };
+            avgKeys.forEach(k => {
+              const sumKey = `${k}__sum`;
+              const countKey = `${k}__count`;
+              if (typeof normalized[sumKey] === 'number' && typeof normalized[countKey] === 'number') {
+                normalized[k] = normalized[countKey] > 0 ? normalized[sumKey] / normalized[countKey] : 0;
+                delete normalized[sumKey];
+                delete normalized[countKey];
+              } else if (fallbackCounts[nameKey]?.[k]) {
+                normalized[k] = normalized[k] / fallbackCounts[nameKey][k];
+              }
+            });
+            return normalized;
+          });
+
+          setData(finalData);
         }
       } catch (err) {
         console.error("Erro fatal no fetchDataForCompanies:", err);

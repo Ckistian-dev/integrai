@@ -238,15 +238,23 @@ def get_dynamic_card_data(
     # --- LÓGICA: CARD DE VALOR ÚNICO (Metric) ---
     if query.tipo == "metrica":
         if query.operacao == "sum":
-            agg_func = func.sum(target_col)
+            resultado = db_query.with_entities(func.sum(target_col)).scalar()
+            return {"value": float(resultado or 0)}
         elif query.operacao == "avg":
-            agg_func = func.avg(target_col)
+            avg_val, sum_val, count_val = db_query.with_entities(
+                func.avg(target_col),
+                func.sum(target_col),
+                func.count(target_col)
+            ).one()
+            return {
+                "value": float(avg_val or 0),
+                "_sum": float(sum_val or 0),
+                "_count": int(count_val or 0)
+            }
         else: # Default é COUNT
             # Evita contar colunas vazias se não for o ID
-            agg_func = func.count(target_col)
-            
-        resultado = db_query.with_entities(agg_func).scalar()
-        return {"value": float(resultado or 0)}
+            resultado = db_query.with_entities(func.count(target_col)).scalar()
+            return {"value": float(resultado or 0)}
 
     # --- LÓGICA: CARD DE GRÁFICO (Pizza, Barra, Linha, Area, Composed) ---
     elif query.tipo in ["pizza", "barra", "linha", "area", "composed"]:
@@ -285,6 +293,7 @@ def get_dynamic_card_data(
         
         agg_funcs = []
         series_ids = []
+        avg_series_ids = set()
         
         # --- Nova Lógica: Séries Dinâmicas ---
         if getattr(query, 'series', None) and len(query.series) > 0:
@@ -303,7 +312,11 @@ def get_dynamic_card_data(
                     op = 'sum' # Acumulação feita pelo frontend
                     
                 if op == "sum": agg_funcs.append(func.sum(s_col).label(s.id))
-                elif op == "avg": agg_funcs.append(func.avg(s_col).label(s.id))
+                elif op == "avg":
+                    agg_funcs.append(func.avg(s_col).label(s.id))
+                    agg_funcs.append(func.sum(s_col).label(f"{s.id}__sum"))
+                    agg_funcs.append(func.count(s_col).label(f"{s.id}__count"))
+                    avg_series_ids.add(s.id)
                 else: agg_funcs.append(func.count(s_col).label(s.id))
                 
                 series_ids.append(s.id)
@@ -318,10 +331,15 @@ def get_dynamic_card_data(
             if not target_cols: target_cols = [target_col]
                 
             for i, t_col in enumerate(target_cols):
-                if query.operacao == "sum": agg_funcs.append(func.sum(t_col).label(f"value{i}"))
-                elif query.operacao == "avg": agg_funcs.append(func.avg(t_col).label(f"value{i}"))
-                else: agg_funcs.append(func.count(t_col).label(f"value{i}"))
-                series_ids.append(f"value{i}")
+                s_id = f"value{i}"
+                if query.operacao == "sum": agg_funcs.append(func.sum(t_col).label(s_id))
+                elif query.operacao == "avg":
+                    agg_funcs.append(func.avg(t_col).label(s_id))
+                    agg_funcs.append(func.sum(t_col).label(f"{s_id}__sum"))
+                    agg_funcs.append(func.count(t_col).label(f"{s_id}__count"))
+                    avg_series_ids.add(s_id)
+                else: agg_funcs.append(func.count(t_col).label(s_id))
+                series_ids.append(s_id)
                 
         if not agg_funcs:
             return []
@@ -378,12 +396,21 @@ def get_dynamic_card_data(
             res_item = {"name": str(nome) if nome is not None else "Sem Categoria"}
             for s_id in series_ids:
                 res_item[s_id] = float(getattr(r, s_id) or 0)
+                if s_id in avg_series_ids:
+                    res_item[f"{s_id}__sum"] = float(getattr(r, f"{s_id}__sum") or 0)
+                    res_item[f"{s_id}__count"] = int(getattr(r, f"{s_id}__count") or 0)
                 
             # Fallback frontend antigo
             if not getattr(query, 'series', None) and len(series_ids) > 0:
                 res_item["value"] = res_item[series_ids[0]]
+                if series_ids[0] in avg_series_ids:
+                    res_item["value__sum"] = res_item[f"{series_ids[0]}__sum"]
+                    res_item["value__count"] = res_item[f"{series_ids[0]}__count"]
                 if len(series_ids) > 1:
                     res_item["value2"] = res_item[series_ids[1]]
+                    if series_ids[1] in avg_series_ids:
+                        res_item["value2__sum"] = res_item[f"{series_ids[1]}__sum"]
+                        res_item["value2__count"] = res_item[f"{series_ids[1]}__count"]
                     
             results_dict[res_item["name"]] = res_item
             formatted_results.append(res_item)
@@ -419,10 +446,19 @@ def get_dynamic_card_data(
                         empty_item = {"name": d_iso}
                         for s_id in series_ids:
                             empty_item[s_id] = 0.0
+                            if s_id in avg_series_ids:
+                                empty_item[f"{s_id}__sum"] = 0.0
+                                empty_item[f"{s_id}__count"] = 0
                         if not getattr(query, 'series', None) and len(series_ids) > 0:
                             empty_item["value"] = 0.0
+                            if series_ids[0] in avg_series_ids:
+                                empty_item["value__sum"] = 0.0
+                                empty_item["value__count"] = 0
                             if len(series_ids) > 1:
                                 empty_item["value2"] = 0.0
+                                if series_ids[1] in avg_series_ids:
+                                    empty_item["value2__sum"] = 0.0
+                                    empty_item["value2__count"] = 0
                         filled_results.append(empty_item)
                     curr_d += delta
                 return filled_results

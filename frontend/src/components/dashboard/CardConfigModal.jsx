@@ -462,6 +462,12 @@ const CardConfigModal = ({ isOpen, onClose, onSave, initialConfig, preSelectedTy
                                   </button>
                                 </div>
 
+                                {!serie.is_meta && serie.operacao === 'avg' && (serie.campo === 'id' || serie.campo === 'id_sequencial') && (
+                                  <div className="col-span-1 md:col-span-12 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                                    Atenção: o cálculo "Média" está selecionado sobre o campo ID. Para ticket médio, selecione um campo de valor (ex.: Valor Total).
+                                  </div>
+                                )}
+
                               </div>
                             ))}
                             {(!config.series || config.series.length === 0) && (
@@ -504,6 +510,11 @@ const CardConfigModal = ({ isOpen, onClose, onSave, initialConfig, preSelectedTy
                               <option value="avg">Média</option>
                             </select>
                           </div>
+                          {config.operacao === 'avg' && (config.campo === 'id' || config.campo === 'id_sequencial') && (
+                            <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                              Atenção: o cálculo "Média" está selecionado sobre o campo ID. Para ticket médio, selecione um campo de valor (ex.: Valor Total).
+                            </p>
+                          )}
                         </div>
 
                         {/* Eixo Y 2 Opcional (Gráficos) */}
